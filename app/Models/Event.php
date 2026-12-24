@@ -1,0 +1,53 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class Event extends Model
+{
+    protected $fillable = [
+        'host_id',
+        'title',
+        'city',
+        'neighborhood',
+        'genre',
+        'description',
+        'venue',
+        'address',
+        'doors_open',
+        'age_limit',
+        'lineup',
+        'theme',
+        'tag',
+        'verified',
+        'currency',
+        'starts_at',
+    ];
+
+    protected function casts(): array
+    {
+        return [
+            'lineup' => 'array',
+            'verified' => 'boolean',
+            'starts_at' => 'datetime',
+        ];
+    }
+
+    public function host(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'host_id');
+    }
+
+    public function tiers(): HasMany
+    {
+        return $this->hasMany(TicketTier::class)->orderBy('sort_order');
+    }
+
+    public function orders(): HasMany
+    {
+        return $this->hasMany(Order::class);
+    }
+}
