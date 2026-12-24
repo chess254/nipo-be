@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests\Api;
 
+use App\Enums\PaymentProvider;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -19,7 +20,7 @@ class StoreOrderRequest extends FormRequest
             'event_id' => ['required', 'integer', 'exists:events,id'],
             'tier_id' => ['required', 'integer', 'exists:ticket_tiers,id'],
             'quantity' => ['required', 'integer', 'min:1', 'max:10'],
-            'provider' => ['required', Rule::in(['mpesa', 'airtel_money'])],
+            'provider' => ['required', Rule::enum(PaymentProvider::class)],
             'phone' => ['required', 'string', 'regex:/^\+?[0-9\s-]{9,15}$/'],
         ];
     }

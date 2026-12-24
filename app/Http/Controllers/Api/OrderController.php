@@ -4,8 +4,10 @@ namespace App\Http\Controllers\Api;
 
 use App\Dto\OrderData;
 use App\Http\Controllers\Controller;
+use App\Http\Requests\Api\ConfirmPaymentRequest;
 use App\Http\Requests\Api\StoreOrderRequest;
 use App\Http\Resources\OrderResource;
+use App\Models\Order;
 use App\Repositories\OrderRepository;
 use App\Services\OrderService;
 use Illuminate\Http\Request;
@@ -34,19 +36,41 @@ class OrderController extends Controller
             $request->user(),
         );
 
-        return response()->json([
-            'order' => [
-                'id' => $order->id,
-                'order_code' => $order->order_code,
-                'status' => $order->status,
-                'quantity' => $order->quantity,
-                'unit_price' => $order->unit_price,
-                'total' => $order->total,
-                'currency' => $order->currency,
-                'provider' => $order->provider,
-                'tier' => $order->tier?->name,
-                'event' => $order->event?->title,
-            ],
-        ], 201);
+        return response()->json(['order' => $this->orderPayload($order)], 201);
+    }
+
+    /**
+     * Simulates the provider payment callback. In production this
+     * endpoint is replaced by a provider webhook keyed on
+     * checkout_request_id.
+     */
+    public function confirm(ConfirmPaymentRequest $request, Order $order)
+    {
+        $settled = $this->orderService->confirmPayment(
+            $order,
+            $request->user(),
+            $request->validated('outcome') === 'success',
+        );
+
+        return response()->json(['order' => $this->orderPayload($settled)]);
+    }
+
+    /** @return array<string, mixed> */
+    private function orderPayload(Order $order): array
+    {
+        $order->loadMissing(['event', 'tier']);
+
+        return [
+            'id' => $order->id,
+            'order_code' => $order->order_code,
+            'status' => $order->status->value,
+            'quantity' => $order->quantity,
+            'unit_price' => $order->unit_price,
+            'total' => $order->total,
+            'currency' => $order->currency,
+            'provider' => $order->provider->value,
+            'tier' => $order->tier?->name,
+            'event' => $order->event?->title,
+        ];
     }
 }

@@ -2,6 +2,7 @@
 
 namespace Database\Seeders;
 
+use App\Enums\UserRole;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
@@ -15,7 +16,7 @@ class DatabaseSeeder extends Seeder
             'email' => 'host@nipo.demo',
             'phone' => '+254700000001',
             'password' => Hash::make('password'),
-            'role' => User::ROLE_HOST,
+            'role' => UserRole::Host,
             'venue_name' => 'The Sundowner Deck',
             'bio' => 'Curating the best sundowner sessions in Westlands.',
         ]);
@@ -25,7 +26,7 @@ class DatabaseSeeder extends Seeder
             'email' => 'fan@nipo.demo',
             'phone' => '+254700000002',
             'password' => Hash::make('password'),
-            'role' => User::ROLE_ATTENDEE,
+            'role' => UserRole::Attendee,
         ]);
 
         $this->call(EventSeeder::class);

@@ -2,6 +2,8 @@
 
 namespace App\Dto;
 
+use App\Enums\UserRole;
+
 final readonly class RegisterData
 {
     public function __construct(
@@ -22,7 +24,7 @@ final readonly class RegisterData
             email: $data['email'],
             phone: $data['phone'] ?? null,
             password: $data['password'],
-            role: $data['role'] ?? 'attendee',
+            role: $data['role'] ?? UserRole::Attendee->value,
             bio: $data['bio'] ?? null,
             venueName: $data['venue_name'] ?? null,
         );

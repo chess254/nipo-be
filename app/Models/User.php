@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Enums\UserRole;
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
@@ -19,9 +20,6 @@ class User extends Authenticatable
     /** @use HasFactory<UserFactory> */
     use HasApiTokens, HasFactory, Notifiable;
 
-    public const ROLE_ATTENDEE = 'attendee';
-    public const ROLE_HOST = 'host';
-
     /**
      * Get the attributes that should be cast.
      *
@@ -32,12 +30,13 @@ class User extends Authenticatable
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'role' => UserRole::class,
         ];
     }
 
     public function isHost(): bool
     {
-        return $this->role === self::ROLE_HOST;
+        return $this->role === UserRole::Host;
     }
 
     public function orders(): HasMany

@@ -23,4 +23,5 @@ Route::prefix('events')->group(function () {
 Route::prefix('orders')->middleware('auth:sanctum')->group(function () {
     Route::get('/', [OrderController::class, 'index']);
     Route::post('/', [OrderController::class, 'store']);
+    Route::post('/{order}/confirm', [OrderController::class, 'confirm'])->whereNumber('order');
 });
