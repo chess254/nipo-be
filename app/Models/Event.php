@@ -29,6 +29,7 @@ class Event extends Model
         'tag',
         'verified',
         'currency',
+        'capacity',
         'starts_at',
     ];
 
@@ -37,6 +38,7 @@ class Event extends Model
         return [
             'lineup' => 'array',
             'verified' => 'boolean',
+            'capacity' => 'integer',
             'starts_at' => 'datetime',
         ];
     }
@@ -49,6 +51,11 @@ class Event extends Model
     public function tiers(): HasMany
     {
         return $this->hasMany(TicketTier::class)->orderBy('sort_order');
+    }
+
+    public function sessions(): HasMany
+    {
+        return $this->hasMany(EventSession::class)->orderBy('sort_order')->orderBy('starts_at');
     }
 
     public function orders(): HasMany

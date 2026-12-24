@@ -5,16 +5,21 @@ namespace App\Models;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentProvider;
 use App\Exceptions\ApiException;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class Order extends Model
 {
+    /** Minutes a pending order holds its tickets before expiry. */
+    public const RESERVE_TTL_MINUTES = 15;
+
     protected $fillable = [
         'user_id',
         'order_code',
         'checkout_request_id',
         'event_id',
+        'session_id',
         'ticket_tier_id',
         'quantity',
         'unit_price',
@@ -40,6 +45,16 @@ class Order extends Model
     public function isPending(): bool
     {
         return $this->status === OrderStatus::Pending;
+    }
+
+    /**
+     * Pending orders still inside their reserve window — these hold
+     * stock against capacity until they settle or expire.
+     */
+    public function scopeReserving(Builder $query): Builder
+    {
+        return $query->where('status', OrderStatus::Pending)
+            ->where('created_at', '>=', now()->subMinutes(self::RESERVE_TTL_MINUTES));
     }
 
     public function markAsPaid(): void
@@ -76,5 +91,11 @@ class Order extends Model
     public function tier(): BelongsTo
     {
         return $this->belongsTo(TicketTier::class, 'ticket_tier_id');
+    }
+
+    /** Null = all-days pass. */
+    public function session(): BelongsTo
+    {
+        return $this->belongsTo(EventSession::class, 'session_id');
     }
 }

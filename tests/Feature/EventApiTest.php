@@ -161,6 +161,53 @@ class EventApiTest extends TestCase
         $this->assertDatabaseMissing('ticket_tiers', ['event_id' => $event->id]);
     }
 
+    public function test_host_can_create_multi_session_event(): void
+    {
+        $host = User::factory()->host()->create();
+        Sanctum::actingAs($host);
+
+        $response = $this->postJson('/api/events', $this->validPayload([
+            'title' => 'Festival Weekend',
+            'sessions' => [
+                ['starts_at' => '2027-03-12T18:00:00Z', 'label' => 'Friday'],
+                ['starts_at' => '2027-03-13T16:00:00Z', 'label' => 'Saturday'],
+            ],
+            'tiers' => [
+                ['name' => 'Friday Only', 'price' => 1000, 'session_index' => 0],
+                ['name' => 'Weekend Pass', 'price' => 5000],
+            ],
+        ]))->assertCreated()->assertJsonCount(2, 'data.sessions');
+
+        $this->assertNotNull($response->json('data.tiers.0.session_id'));
+        $this->assertNull($response->json('data.tiers.1.session_id'));
+
+        $event = Event::where('title', 'Festival Weekend')->firstOrFail();
+        // starts_at derives from the earliest session
+        $this->assertEquals('2027-03-12 18:00:00', $event->starts_at->format('Y-m-d H:i:s'));
+        $this->assertSame(2, $event->sessions()->count());
+        $this->assertSame($event->sessions()->orderBy('sort_order')->first()->id, $event->tiers()->where('name', 'Friday Only')->first()->session_id);
+    }
+
+    public function test_tier_with_invalid_session_index_is_rejected(): void
+    {
+        Sanctum::actingAs(User::factory()->host()->create());
+
+        $this->postJson('/api/events', $this->validPayload([
+            'sessions' => [['starts_at' => '2027-03-12T18:00:00Z']],
+            'tiers' => [['name' => 'GA', 'price' => 1000, 'session_index' => 5]],
+        ]))->assertUnprocessable();
+    }
+
+    public function test_event_without_sessions_gets_single_all_days_session(): void
+    {
+        Sanctum::actingAs(User::factory()->host()->create());
+
+        $response = $this->postJson('/api/events', $this->validPayload())->assertCreated();
+
+        $eventId = $response->json('data.id');
+        $this->assertSame(1, Event::findOrFail($eventId)->sessions()->count());
+    }
+
     public function test_mine_returns_only_own_events(): void
     {
         $host = User::factory()->host()->create();

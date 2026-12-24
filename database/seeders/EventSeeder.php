@@ -90,9 +90,15 @@ class EventSeeder extends Seeder
                 'verified' => true,
                 'currency' => 'KES',
                 'starts_at' => '2027-03-12 18:00:00',
+                'sessions' => [
+                    ['starts_at' => '2027-03-12 18:00:00', 'label' => 'Friday — Sunset Sessions'],
+                    ['starts_at' => '2027-03-13 16:00:00', 'label' => 'Saturday — Main Stage'],
+                    ['starts_at' => '2027-03-14 11:00:00', 'label' => 'Sunday — Acoustic Recovery'],
+                ],
                 'tiers' => [
-                    ['name' => 'Single Day', 'price' => 3000, 'perks' => ['One-day beach access', 'Re-entry wristband']],
-                    ['name' => 'Weekend Pass', 'price' => 7000, 'perks' => ['Both days access', 'VIP viewing deck', 'Free water station']],
+                    ['name' => 'Friday Only', 'price' => 3000, 'session_index' => 0, 'perks' => ['Friday beach access', 'Re-entry wristband']],
+                    ['name' => 'Saturday Only', 'price' => 4000, 'session_index' => 1, 'perks' => ['Saturday beach access', 'Re-entry wristband']],
+                    ['name' => 'Weekend Pass', 'price' => 7000, 'perks' => ['All 3 days access', 'VIP viewing deck', 'Free water station']],
                     ['name' => 'Glamping Add-on', 'price' => 15000, 'perks' => ['Weekend Pass', 'Beachfront tent', 'Breakfast both days']],
                 ],
             ],
@@ -142,11 +148,29 @@ class EventSeeder extends Seeder
 
         foreach ($catalog as $i => $data) {
             $tiers = $data['tiers'];
-            unset($data['tiers']);
+            $sessions = $data['sessions'] ?? null;
+            unset($data['tiers'], $data['sessions']);
 
             $event = Event::create($data);
+
+            // Every event gets at least one session — explicit multi-day
+            // sessions when provided, otherwise one mirroring starts_at.
+            $created = $sessions
+                ? collect($sessions)->values()->map(fn ($s, $j) => $event->sessions()->create([
+                    ...$s, 'sort_order' => $j,
+                ]))
+                : collect([$event->sessions()->create([
+                    'starts_at' => $data['starts_at'], 'label' => 'All days', 'sort_order' => 0,
+                ])]);
+
             foreach ($tiers as $j => $tier) {
-                $event->tiers()->create([...$tier, 'sort_order' => $j]);
+                $sessionIndex = $tier['session_index'] ?? null;
+                unset($tier['session_index']);
+                $event->tiers()->create([
+                    ...$tier,
+                    'session_id' => $sessionIndex !== null ? $created->get($sessionIndex)->id : null,
+                    'sort_order' => $j,
+                ]);
             }
         }
     }

@@ -58,7 +58,7 @@ class OrderController extends Controller
     /** @return array<string, mixed> */
     private function orderPayload(Order $order): array
     {
-        $order->loadMissing(['event', 'tier']);
+        $order->loadMissing(['event', 'tier', 'session']);
 
         return [
             'id' => $order->id,
@@ -71,6 +71,14 @@ class OrderController extends Controller
             'provider' => $order->provider->value,
             'tier' => $order->tier?->name,
             'event' => $order->event?->title,
+            'session' => $order->session ? [
+                'id' => $order->session->id,
+                'label' => $order->session->label,
+                'date' => $order->session->starts_at?->format('D, j M'),
+            ] : null,
+            'reserved_until' => $order->isPending()
+                ? $order->created_at->addMinutes(\App\Models\Order::RESERVE_TTL_MINUTES)->toIso8601String()
+                : null,
         ];
     }
 }

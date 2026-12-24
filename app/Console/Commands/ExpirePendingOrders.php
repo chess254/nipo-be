@@ -8,13 +8,13 @@ use Illuminate\Console\Command;
 
 class ExpirePendingOrders extends Command
 {
-    protected $signature = 'orders:expire-pending {--minutes=15 : Minutes a pending order may sit before expiring}';
+    protected $signature = 'orders:expire-pending {--minutes= : Minutes a pending order may sit before expiring (defaults to the reserve TTL)}';
 
     protected $description = 'Mark stale pending orders as failed so buyers can retry payment';
 
     public function handle(): int
     {
-        $minutes = (int) $this->option('minutes');
+        $minutes = (int) ($this->option('minutes') ?? Order::RESERVE_TTL_MINUTES);
         $cutoff = now()->subMinutes($minutes);
 
         $expired = 0;

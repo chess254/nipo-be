@@ -10,7 +10,7 @@ class OrderRepository
     public function paginateForUser(int $userId, int $perPage = 24): LengthAwarePaginator
     {
         return Order::query()
-            ->with(['event', 'tier'])
+            ->with(['event', 'tier', 'session'])
             ->where('user_id', $userId)
             ->latest('purchased_at')
             ->paginate($perPage);

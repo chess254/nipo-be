@@ -6,6 +6,7 @@ use App\Dto\OrderData;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentProvider;
 use App\Exceptions\ApiException;
+use App\Models\Event;
 use App\Models\Order;
 use App\Models\TicketTier;
 use App\Models\User;
@@ -18,41 +19,35 @@ class OrderService
     public function __construct(private readonly OrderRepository $orders) {}
 
     /**
-     * Creates a pending order. Payment is settled separately via
-     * confirmPayment() once the provider callback (or its simulation)
-     * resolves the checkout session.
+     * Creates a pending order that reserves its tickets until payment
+     * settles or the reserve window expires.
      */
     public function place(OrderData $data, User $buyer): Order
     {
         return DB::transaction(function () use ($data, $buyer) {
-            $tier = TicketTier::with('event')->findOrFail($data->tierId);
+            // Row locks serialize concurrent purchases of the same tier —
+            // the availability check below can't be raced past capacity.
+            $tier = TicketTier::lockForUpdate()->findOrFail($data->tierId);
+            $event = Event::lockForUpdate()->findOrFail($tier->event_id);
 
             if ($tier->event_id !== $data->eventId) {
                 throw ApiException::unprocessable('Tier does not belong to this event.');
             }
 
-            $hasPending = Order::query()
-                ->where('user_id', $buyer->id)
-                ->where('ticket_tier_id', $data->tierId)
-                ->where('status', OrderStatus::Pending)
-                ->exists();
-
-            if ($hasPending) {
-                throw ApiException::unprocessable(
-                    'You already have a pending order for this ticket.'
-                );
-            }
+            $this->assertAvailable($tier, $event, $data->quantity);
+            $this->assertNoDuplicatePending($buyer->id, $data->tierId);
 
             return $this->orders->create([
                 'user_id' => $buyer->id,
                 'order_code' => $this->generateOrderCode(),
                 'checkout_request_id' => 'ws_CO_'.strtoupper(Str::random(12)),
                 'event_id' => $data->eventId,
+                'session_id' => $tier->session_id,
                 'ticket_tier_id' => $data->tierId,
                 'quantity' => $data->quantity,
                 'unit_price' => $tier->price,
                 'total' => $tier->price * $data->quantity,
-                'currency' => $tier->event->currency,
+                'currency' => $event->currency,
                 'provider' => PaymentProvider::from($data->provider),
                 'phone' => $data->phone,
                 'status' => OrderStatus::Pending,
@@ -78,7 +73,77 @@ class OrderService
             $order->markAsFailed();
         }
 
-        return $order->fresh(['event', 'tier']);
+        return $order->fresh(['event', 'tier', 'session']);
+    }
+
+    /**
+     * Committed = paid orders + pending orders still inside their
+     * reserve window. Failed/expired/refunded orders release stock.
+     */
+    private function committedForTier(int $tierId): int
+    {
+        $paid = Order::where('ticket_tier_id', $tierId)
+            ->where('status', OrderStatus::Paid)
+            ->sum('quantity');
+
+        $reserving = Order::where('ticket_tier_id', $tierId)
+            ->reserving()
+            ->sum('quantity');
+
+        return (int) $paid + (int) $reserving;
+    }
+
+    private function committedForEvent(int $eventId): int
+    {
+        $paid = Order::where('event_id', $eventId)
+            ->where('status', OrderStatus::Paid)
+            ->sum('quantity');
+
+        $reserving = Order::where('event_id', $eventId)
+            ->reserving()
+            ->sum('quantity');
+
+        return (int) $paid + (int) $reserving;
+    }
+
+    private function assertAvailable(TicketTier $tier, $event, int $quantity): void
+    {
+        if ($tier->capacity !== null) {
+            $available = $tier->capacity - $this->committedForTier($tier->id);
+            if ($quantity > $available) {
+                throw ApiException::unprocessable(
+                    $available <= 0
+                        ? "\"{$tier->name}\" is sold out."
+                        : "Only {$available} \"{$tier->name}\" ticket(s) left."
+                );
+            }
+        }
+
+        if ($event->capacity !== null) {
+            $available = $event->capacity - $this->committedForEvent($event->id);
+            if ($quantity > $available) {
+                throw ApiException::unprocessable(
+                    $available <= 0
+                        ? 'This event is sold out.'
+                        : "Only {$available} ticket(s) left for this event."
+                );
+            }
+        }
+    }
+
+    private function assertNoDuplicatePending(int $userId, int $tierId): void
+    {
+        $hasPending = Order::query()
+            ->where('user_id', $userId)
+            ->where('ticket_tier_id', $tierId)
+            ->reserving()
+            ->exists();
+
+        if ($hasPending) {
+            throw ApiException::unprocessable(
+                'You already have a pending order for this ticket.'
+            );
+        }
     }
 
     private function generateOrderCode(): string

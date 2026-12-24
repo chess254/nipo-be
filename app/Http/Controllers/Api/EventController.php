@@ -39,7 +39,11 @@ class EventController extends Controller
 
     public function show(Event $event)
     {
-        return new EventResource($event->load(['tiers', 'host']));
+        return new EventResource($event->load([
+            'tiers' => fn ($q) => $q->withAvailability(),
+            'sessions',
+            'host',
+        ]));
     }
 
     public function store(StoreEventRequest $request)
@@ -49,9 +53,10 @@ class EventController extends Controller
             $request->user(),
         );
 
-        return (new EventResource($event->load('tiers')))
-            ->response()
-            ->setStatusCode(201);
+        return (new EventResource($event->load([
+            'tiers' => fn ($q) => $q->withAvailability(),
+            'sessions',
+        ])))->response()->setStatusCode(201);
     }
 
     public function update(StoreEventRequest $request, Event $event)
@@ -62,7 +67,10 @@ class EventController extends Controller
             $request->user(),
         );
 
-        return new EventResource($updated);
+        return new EventResource($updated->load([
+            'tiers' => fn ($q) => $q->withAvailability(),
+            'sessions',
+        ]));
     }
 
     public function destroy(Request $request, Event $event)
