@@ -2,6 +2,9 @@
 
 namespace App\Models;
 
+use App\Enums\OrderStatus;
+use App\Enums\PaymentProvider;
+use App\Exceptions\ApiException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -10,6 +13,7 @@ class Order extends Model
     protected $fillable = [
         'user_id',
         'order_code',
+        'checkout_request_id',
         'event_id',
         'ticket_tier_id',
         'quantity',
@@ -20,11 +24,43 @@ class Order extends Model
         'phone',
         'status',
         'purchased_at',
+        'paid_at',
     ];
 
     protected function casts(): array
     {
-        return ['purchased_at' => 'datetime'];
+        return [
+            'status' => OrderStatus::class,
+            'provider' => PaymentProvider::class,
+            'purchased_at' => 'datetime',
+            'paid_at' => 'datetime',
+        ];
+    }
+
+    public function isPending(): bool
+    {
+        return $this->status === OrderStatus::Pending;
+    }
+
+    public function markAsPaid(): void
+    {
+        $this->transitionTo(OrderStatus::Paid, ['paid_at' => now()]);
+    }
+
+    public function markAsFailed(): void
+    {
+        $this->transitionTo(OrderStatus::Failed);
+    }
+
+    private function transitionTo(OrderStatus $status, array $extra = []): void
+    {
+        if (! $this->isPending()) {
+            throw ApiException::unprocessable(
+                "Order {$this->order_code} is already {$this->status->value}."
+            );
+        }
+
+        $this->update(['status' => $status, ...$extra]);
     }
 
     public function user(): BelongsTo

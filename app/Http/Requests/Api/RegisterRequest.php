@@ -2,7 +2,7 @@
 
 namespace App\Http\Requests\Api;
 
-use App\Models\User;
+use App\Enums\UserRole;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -21,9 +21,9 @@ class RegisterRequest extends FormRequest
             'email' => ['required', 'email', 'max:190', 'unique:users,email'],
             'phone' => ['nullable', 'string', 'regex:/^\+?[0-9\s-]{9,15}$/', 'unique:users,phone'],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
-            'role' => ['nullable', Rule::in([User::ROLE_ATTENDEE, User::ROLE_HOST])],
+            'role' => ['nullable', Rule::enum(UserRole::class)],
             'bio' => ['nullable', 'string', 'max:500'],
-            'venue_name' => ['nullable', 'string', 'max:120', 'required_if:role,'.User::ROLE_HOST],
+            'venue_name' => ['nullable', 'string', 'max:120', 'required_if:role,'.UserRole::Host->value],
         ];
     }
 }
