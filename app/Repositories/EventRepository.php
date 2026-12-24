@@ -2,6 +2,7 @@
 
 namespace App\Repositories;
 
+use App\Enums\OrderStatus;
 use App\Models\Event;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection;
@@ -35,6 +36,8 @@ class EventRepository
     {
         return Event::query()
             ->with('tiers')
+            ->withCount(['orders as tickets_sold' => fn ($q) => $q->where('status', OrderStatus::Paid)])
+            ->withSum(['orders as paid_revenue' => fn ($q) => $q->where('status', OrderStatus::Paid)], 'total')
             ->where('host_id', $userId)
             ->orderByDesc('starts_at')
             ->get();

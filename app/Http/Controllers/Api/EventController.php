@@ -6,6 +6,7 @@ use App\Dto\EventData;
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Api\StoreEventRequest;
 use App\Http\Resources\EventResource;
+use App\Http\Resources\HostEventResource;
 use App\Models\Event;
 use App\Repositories\EventRepository;
 use App\Services\EventService;
@@ -31,7 +32,7 @@ class EventController extends Controller
 
     public function mine(Request $request)
     {
-        return EventResource::collection(
+        return HostEventResource::collection(
             $this->events->listForHost($request->user()->id)
         );
     }
