@@ -1,58 +1,272 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# Nipo API — Backend
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Event ticketing platform for East Africa (Kenya-first). Laravel 13 API +
+Sanctum token auth, SQLite/Postgres, double-entry accounting ledger,
+PDF fiscal documents, and a scheduled order/payout lifecycle.
 
-## About Laravel
+The frontend lives in `repo/nipo-fe` (Next.js). This service is a
+pure JSON API plus printable HTML/PDF documents.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+---
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+## 1. Requirements
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+- PHP 8.3+ (developed on 8.5)
+- Composer 2
+- SQLite (dev default) or PostgreSQL/MySQL
+- Node is **not** required for this repo
 
-## Learning Laravel
-
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
-
-In addition, [Laracasts](https://laracasts.com) contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
-
-You can also watch bite-sized lessons with real-world projects on [Laravel Learn](https://laravel.com/learn), where you will be guided through building a Laravel application from scratch while learning PHP fundamentals.
-
-## Agentic Development
-
-Laravel's predictable structure and conventions make it ideal for AI coding agents like Claude Code, Cursor, and GitHub Copilot. Install [Laravel Boost](https://laravel.com/docs/ai) to supercharge your AI workflow:
+## 2. First-time setup
 
 ```bash
-composer require laravel/boost --dev
+composer install
+cp .env.example .env
+php artisan key:generate
 
-php artisan boost:install
+# Dev default is SQLite — just migrate + seed:
+php artisan migrate --seed
+
+# Or point .env at Postgres/MySQL first:
+#   DB_CONNECTION=pgsql  DB_HOST=...  DB_DATABASE=...  DB_USERNAME=...  DB_PASSWORD=...
+php artisan migrate:fresh --seed
 ```
 
-Boost provides your agent 15+ tools and skills that help agents build Laravel applications while following best practices.
+Serve it:
 
-## Contributing
+```bash
+php artisan serve            # http://127.0.0.1:8000
+```
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+Health check: `GET /api/events` returns the public event catalog.
 
-## Code of Conduct
+## 3. Demo accounts (from `DatabaseSeeder`)
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+| Role     | Email               | Password   |
+|----------|---------------------|------------|
+| Host     | host@nipo.demo      | password   |
+| Admin    | admin@nipo.demo     | password   |
+| Attendee | fan@nipo.demo       | password   |
 
-## Security Vulnerabilities
+Roles: `attendee`, `host`, `admin`. Self-registration only allows
+`attendee`/`host` — admins are provisioned manually (seeder or tinker):
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+```bash
+php artisan tinker --execute 'App\Models\User::where("email","you@x.com")->update(["role" => "admin"]);'
+```
 
-## License
+## 4. Environment variables
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Copy `.env.example` → `.env`. Everything below the Laravel defaults
+is Nipo-specific.
+
+### Core / app
+
+| Var | Purpose | Default |
+|-----|---------|---------|
+| `APP_URL` | Base URL — used in generated links | `http://localhost:8000` |
+| `FRONTEND_URL` | Allowed CORS origin for the Next.js app | `http://localhost:3000` |
+| `SANCTUM_STATEFUL_DOMAINS` | Domains allowed to use cookie auth | same as frontend |
+
+### Database / cache / queue / session
+
+| Var | Dev | Production |
+|-----|-----|------------|
+| `DB_CONNECTION` | `sqlite` | `pgsql` (recommended) |
+| `SESSION_DRIVER` | `database` | `database` or `redis` |
+| `CACHE_STORE` | `database` | `redis` |
+| `QUEUE_CONNECTION` | `database` | `redis` |
+
+With `database` drivers, run the worker for queued mail:
+
+```bash
+php artisan queue:work        # required for receipt/payout emails
+```
+
+### Mail (SMTP)
+
+Receipts and payout-status emails are queued mailables. Dev default
+`MAIL_MAILER=log` writes emails to `storage/logs/laravel.log` —
+check there to "receive" mail locally.
+
+Production (e.g. SES, Mailgun, Postmark, or plain SMTP):
+
+```env
+MAIL_MAILER=smtp
+MAIL_HOST=...
+MAIL_PORT=587
+MAIL_USERNAME=...
+MAIL_PASSWORD=...
+MAIL_ENCRYPTION=tls
+MAIL_FROM_ADDRESS="noreply@yourdomain.com"
+MAIL_FROM_NAME="Nipo"
+```
+
+### SMS / notifications
+
+**Not yet integrated.** Current notifications are email-only
+(order receipt on payment, payout paid/rejected). If you add SMS
+(e.g. Africa's Talking or Twilio for M-Pesa-adjacent OTPs), the natural
+insertion points are:
+
+- `OrderService::confirmPayment()` — alongside the `OrderReceipt` mailable
+- `PayoutService::pay()` / `reject()` — alongside `PayoutStatus`
+
+Recommended pattern: a `NotificationChannels\SmsChannel` +
+`SmsSender` contract so the provider is swappable, with env keys like
+`SMS_PROVIDER`, `SMS_API_KEY`, `SMS_SENDER_ID`. Keep SMS behind a
+feature flag (`SMS_ENABLED=false` default) until the provider contract
+is settled.
+
+### Payment providers
+
+Checkout currently **simulates** M-Pesa STK push: orders are created
+`pending`, then `POST /api/orders/{id}/confirm` settles them
+(`outcome: success|failure`). This endpoint is the dev stand-in for a
+real provider webhook keyed on `checkout_request_id`.
+
+To go live with Safaricom Daraja:
+
+1. Get a Daraja app + passkey (sandbox first).
+2. Replace the confirm endpoint with `POST /api/webhooks/mpesa`
+   validating `checkout_request_id` → order, then call the same
+   `OrderService::confirmPayment()` path (or a service variant that
+   doesn't require the buyer's user context).
+3. `PaymentProvider` enum already has `mpesa` / `airtel` cases.
+
+### Accounting / fees
+
+All editable at runtime by an admin via `GET|PUT /api/admin/settings`,
+or seeded from env on first deploy (DB overrides win afterwards):
+
+| Env var | Meaning | Default |
+|---------|---------|---------|
+| `NIPO_COMMISSION_PERCENT` | Platform cut of each sale | `5` |
+| `NIPO_PROCESSOR_FEE_PERCENT` | Estimated M-Pesa cost borne by platform | `1.5` |
+| `NIPO_VAT_PERCENT` | VAT on commission (KRA remittance) | `16` |
+| `NIPO_PAYOUT_HOLD_DAYS` | Days after last session before payouts unlock | `7` |
+| `NIPO_COMPANY_NAME` | Seller name on fiscal docs | `Nipo Ltd` |
+| `NIPO_COMPANY_KRA_PIN` | KRA PIN on tax invoices | — |
+| `NIPO_COMPANY_ADDRESS` | Address on fiscal docs | — |
+| `ACCOUNTING_LOCKED_THROUGH` | Period lock — entries dated ≤ this are rejected (`YYYY-MM-DD`) | empty |
+
+The chart of accounts is seeded automatically on first posting —
+see `app/Support/ChartOfAccounts.php` for the plain-English guide.
+
+## 5. Scheduler (cron — required in production)
+
+Two scheduled commands; without cron, pending orders never expire and
+payouts never auto-settle.
+
+```cron
+* * * * * cd /path/to/nipo-be && php artisan schedule:run >> /dev/null 2>&1
+```
+
+| Command | Cadence | What it does |
+|---------|---------|--------------|
+| `orders:expire-pending` | every 15 min | Fails pending orders older than the 15-min reserve TTL, freeing ticket inventory |
+| `payouts:settle-due` | daily | Auto-creates + pays host payouts for events past the settlement hold period |
+
+Verify with `php artisan schedule:list`.
+
+## 6. Queue worker (required for email)
+
+```bash
+php artisan queue:work --tries=3
+# or under supervisor/systemd for production
+```
+
+Receipt (`OrderReceipt`) and payout (`PayoutStatus`) mailables are
+sent after transactions commit. In tests they're faked with
+`Mail::fake()`.
+
+## 7. Architecture map
+
+```
+routes/api.php
+├── auth          register/login/logout/me        (Sanctum tokens)
+├── events        CRUD + /mine (host dashboard aggregates)
+│   └── {event}/  accounts · ledger · reports/* · statement · expenses · payouts
+├── payouts       admin queue: list/pay/reject
+├── admin         reports (platform-wide) · journal-entries · settings
+└── orders        place · confirm · refund · chargeback · receipt · credit-note
+
+app/Services
+├── OrderService      order lifecycle + inventory reservation (row locks)
+├── LedgerService     double-entry posting, sale split, refunds, reversals
+├── AccountingService trial balance / P&L / aged payables / CSV (per-currency)
+├── PayoutService     payout requests, hold period, auto-settle
+└── EventService      event + tier + session sync
+
+app/Support
+├── ChartOfAccounts   10-account chart (auto-seeded)
+├── LedgerLine        debit/credit DTO
+├── Settings          DB-backed runtime overrides of config()
+└── Qr                SVG QR codes for receipt verification (no GD needed)
+
+app/Models (accounting)
+├── Account / JournalEntry / JournalLine   immutable once posted
+├── Refund                                  partial refunds + chargebacks
+├── Payout                                  destination, settle_after
+└── PlatformSetting                         admin-editable overrides
+```
+
+### Money flow (KES 10,000 sale @ 5% / 1.5% / 16% defaults)
+
+```
+DR 1000 Collections            9,850   (gross − processor fee)
+DR 5000 Processing Fees          150
+   CR 1100 Host Payable        9,500   (gross − commission)
+   CR 4000 Commission            420   (commission − VAT)
+   CR 2300 VAT Payable            80
+```
+
+- Unique `(reference, type)` constraint → a sale/refund/payout can
+  only post to the ledger once, even under retries.
+- Posted entries and lines are immutable; corrections use
+  `POST /api/admin/journal-entries/{id}/reverse`.
+- Period lock via `accounting.locked_through` rejects backdated entries.
+- Per-event "books" are filtered views of the platform ledger —
+  every journal line carries `event_id` (+ `session_id` for day-scoped
+  reporting). Reports always group by currency; mixed currencies are
+  never summed.
+
+## 8. Documents
+
+| Doc | Endpoint | Formats |
+|-----|----------|---------|
+| Receipt (fiscal invoice + QR) | `GET /api/orders/{id}/receipt` | HTML, `?format=pdf` |
+| Credit note (refunds/chargebacks) | `GET /api/orders/{id}/credit-note` | HTML, `?format=pdf` |
+| Settlement statement | `GET /api/events/{id}/statement?from=&to=` | HTML, `?format=pdf` |
+| Trial balance CSV | `GET /api/admin/reports/trial-balance.csv` | CSV |
+
+PDFs are generated with dompdf (`barryvdh/laravel-dompdf`). The QR on
+receipts encodes the invoice number for gate scanning.
+
+## 9. Testing
+
+```bash
+php artisan test          # PHPUnit feature suite (~75 tests)
+vendor/bin/pint           # Laravel Pint formatting
+```
+
+Tests use `RefreshDatabase` + SQLite in-memory; mail is faked.
+
+## 10. Production checklist
+
+- [ ] `APP_ENV=production`, `APP_DEBUG=false`
+- [ ] Postgres (`DB_CONNECTION=pgsql`) + run migrations
+- [ ] `CACHE_STORE=redis`, `QUEUE_CONNECTION=redis`, `SESSION_DRIVER=redis`
+- [ ] Queue worker + cron `schedule:run` under supervisor
+- [ ] Real SMTP (`MAIL_MAILER=smtp`) — receipts depend on it
+- [ ] `FRONTEND_URL` + `SANCTUM_STATEFUL_DOMAINS` → production domain
+- [ ] Set `NIPO_*` accounting envs **or** configure via admin UI
+- [ ] Set `NIPO_COMPANY_KRA_PIN` before issuing fiscal invoices
+- [ ] HTTPS everywhere; tokens are bearer (no cookies needed for API)
+- [ ] Backup `database/` (SQLite) or managed DB snapshots (Postgres)
+
+## 11. API conventions
+
+- Auth: `Authorization: Bearer <token>` from `POST /api/login`
+- Errors: `{ "message": "..." }` with 422/403/404 semantics
+- Pagination: `?page=&per_page=` → `{ data: [...], links, meta }`
+- Money: decimals as numbers, currency ISO code on every order/payout

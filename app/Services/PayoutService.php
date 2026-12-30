@@ -7,6 +7,7 @@ use App\Mail\PayoutStatus;
 use App\Models\Event;
 use App\Models\Payout;
 use App\Models\User;
+use App\Support\Settings;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
@@ -26,7 +27,7 @@ class PayoutService
 
         $base = $lastSession ? Carbon::parse($lastSession) : now();
 
-        return $base->copy()->addDays((int) config('accounting.payout_hold_days', 0))->endOfDay();
+        return $base->copy()->addDays((int) Settings::get('accounting.payout_hold_days', 0))->endOfDay();
     }
 
     /** Host requests a settlement of their payable balance. */

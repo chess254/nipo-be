@@ -13,6 +13,7 @@ use App\Models\Refund;
 use App\Models\User;
 use App\Support\ChartOfAccounts;
 use App\Support\LedgerLine;
+use App\Support\Settings;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -145,9 +146,9 @@ class LedgerService
      */
     public function saleSplit(float $gross): array
     {
-        $commission = round($gross * (float) config('accounting.commission_percent') / 100, 2);
-        $vat = round($commission * (float) config('accounting.vat_percent') / 100, 2);
-        $fee = round($gross * (float) config('accounting.processor_fee_percent') / 100, 2);
+        $commission = round($gross * (float) Settings::get('accounting.commission_percent') / 100, 2);
+        $vat = round($commission * (float) Settings::get('accounting.vat_percent') / 100, 2);
+        $fee = round($gross * (float) Settings::get('accounting.processor_fee_percent') / 100, 2);
 
         return [
             'collections' => round($gross - $fee, 2), // net actually received
@@ -357,7 +358,7 @@ class LedgerService
     /** Rejects postings into a closed accounting period. */
     private function assertOpenPeriod(string $date): void
     {
-        $lockedThrough = config('accounting.locked_through');
+        $lockedThrough = Settings::get('accounting.locked_through');
         if ($lockedThrough && $date <= $lockedThrough) {
             throw ApiException::unprocessable(
                 "Accounting period is closed through {$lockedThrough}."

@@ -310,6 +310,39 @@ class LedgerHardeningTest extends TestCase
         $this->assertEqualsWithDelta(30000.0, $res->json('net_sales'), 0.01);
     }
 
+    public function test_admin_can_update_accounting_settings(): void
+    {
+        $admin = User::factory()->admin()->create();
+        $host = User::factory()->host()->create();
+
+        Sanctum::actingAs($admin);
+        $res = $this->getJson('/api/admin/settings')->assertOk();
+        $this->assertNotEmpty($res->json('data'));
+
+        $this->putJson('/api/admin/settings', [
+            'commission_percent' => 7.5,
+            'payout_hold_days' => 14,
+            'company_kra_pin' => 'P051234567X',
+        ])->assertOk();
+
+        // New sales use the updated commission
+        [, $buyer, $event, $tier] = $this->makeFixture();
+        $this->paidOrder($event, $tier, $buyer); // 10000 @ 7.5% = 750 commission
+
+        $entry = JournalEntry::where('type', 'sale')->firstOrFail();
+        $commissionLine = $entry->lines->first(
+            fn ($l) => $l->account?->code === '4000'
+        );
+        // 750 commission − 16% VAT (120) = 630 net
+        $this->assertEqualsWithDelta(630.0, (float) $commissionLine->credit, 0.01);
+
+        // Non-admin cannot read or write settings
+        Sanctum::actingAs($host);
+        $this->getJson('/api/admin/settings')->assertForbidden();
+        $this->putJson('/api/admin/settings', ['commission_percent' => 99])
+            ->assertForbidden();
+    }
+
     public function test_session_scoped_ledger_lines(): void
     {
         [$host, $buyer, $event, $tier] = $this->makeFixture();

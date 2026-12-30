@@ -51,6 +51,8 @@ Route::prefix('admin')->middleware('auth:sanctum')->group(function () {
     Route::get('/reports/aged-payables', [AccountingController::class, 'agedPayables']);
     Route::post('/journal-entries', [AccountingController::class, 'storeJournalEntry']);
     Route::post('/journal-entries/{journalEntry}/reverse', [AccountingController::class, 'reverseJournalEntry'])->whereNumber('journalEntry');
+    Route::get('/settings', [AccountingController::class, 'settings']);
+    Route::put('/settings', [AccountingController::class, 'updateSettings']);
 });
 
 Route::prefix('orders')->middleware('auth:sanctum')->group(function () {

@@ -31,7 +31,11 @@
 </head>
 <body>
 @php
-  $company = config('accounting.company', []);
+  $company = [
+      'name' => \App\Support\Settings::get('accounting.company.name'),
+      'kra_pin' => \App\Support\Settings::get('accounting.company.kra_pin'),
+      'address' => \App\Support\Settings::get('accounting.company.address'),
+  ];
 @endphp
 <div class="sheet">
   <div class="head">
