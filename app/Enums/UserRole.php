@@ -6,4 +6,5 @@ enum UserRole: string
 {
     case Attendee = 'attendee';
     case Host = 'host';
+    case Admin = 'admin';
 }

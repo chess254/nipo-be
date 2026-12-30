@@ -10,6 +10,7 @@ final readonly class EventData
 {
     /**
      * @param  TicketTierData[]  $tiers
+     * @param  SessionData[]  $sessions
      * @param  string[]|null  $lineup
      */
     public function __construct(
@@ -25,8 +26,10 @@ final readonly class EventData
         public ?array $lineup,
         public string $theme,
         public string $currency,
+        public ?int $capacity,
         public string $startsAt,
         public array $tiers,
+        public array $sessions = [],
     ) {}
 
     /** @param  array<string, mixed>  $data */
@@ -45,10 +48,15 @@ final readonly class EventData
             lineup: $data['lineup'] ?? null,
             theme: $data['theme'],
             currency: $data['currency'],
+            capacity: isset($data['capacity']) ? (int) $data['capacity'] : null,
             startsAt: $data['starts_at'],
             tiers: array_map(
                 fn (array $t) => TicketTierData::fromArray($t),
                 $data['tiers'],
+            ),
+            sessions: array_map(
+                fn (array $s) => SessionData::fromArray($s),
+                $data['sessions'] ?? [],
             ),
         );
     }
@@ -69,6 +77,7 @@ final readonly class EventData
             'lineup' => $this->lineup,
             'theme' => $this->theme,
             'currency' => $this->currency,
+            'capacity' => $this->capacity,
             'starts_at' => $this->startsAt,
         ];
     }

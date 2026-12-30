@@ -2,6 +2,7 @@
 
 namespace App\Repositories;
 
+use App\Enums\OrderStatus;
 use App\Models\Event;
 use Illuminate\Contracts\Pagination\LengthAwarePaginator;
 use Illuminate\Database\Eloquent\Collection;
@@ -14,7 +15,10 @@ class EventRepository
     public function paginateFiltered(array $filters, int $perPage = 24): LengthAwarePaginator
     {
         return Event::query()
-            ->with('tiers')
+            ->with([
+                'tiers' => fn ($q) => $q->withAvailability(),
+                'sessions',
+            ])
             ->when($filters['city'] ?? null, fn ($q, $city) => $city !== 'All' ? $q->where('city', $city) : $q)
             ->when($filters['genre'] ?? null, fn ($q, $genre) => $genre !== 'All' ? $q->where('genre', $genre) : $q)
             ->when($filters['q'] ?? null, function ($q, $term) {
@@ -34,7 +38,12 @@ class EventRepository
     public function listForHost(int $userId): Collection
     {
         return Event::query()
-            ->with('tiers')
+            ->with([
+                'tiers' => fn ($q) => $q->withAvailability(),
+                'sessions',
+            ])
+            ->withCount(['orders as tickets_sold' => fn ($q) => $q->where('status', OrderStatus::Paid)])
+            ->withSum(['orders as paid_revenue' => fn ($q) => $q->where('status', OrderStatus::Paid)], 'total')
             ->where('host_id', $userId)
             ->orderByDesc('starts_at')
             ->get();

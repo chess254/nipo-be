@@ -39,6 +39,11 @@ class User extends Authenticatable
         return $this->role === UserRole::Host;
     }
 
+    public function isAdmin(): bool
+    {
+        return $this->role === UserRole::Admin;
+    }
+
     public function orders(): HasMany
     {
         return $this->hasMany(Order::class);

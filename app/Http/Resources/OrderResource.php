@@ -2,6 +2,7 @@
 
 namespace App\Http\Resources;
 
+use App\Models\Order;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\JsonResource;
 
@@ -22,6 +23,15 @@ class OrderResource extends JsonResource
             'phone' => $this->phone,
             'purchased_at' => $this->purchased_at?->toIso8601String(),
             'paid_at' => $this->paid_at?->toIso8601String(),
+            'reserved_until' => $this->isPending()
+                ? $this->created_at->addMinutes(Order::RESERVE_TTL_MINUTES)->toIso8601String()
+                : null,
+            'session' => $this->whenLoaded('session', fn () => $this->session ? [
+                'id' => $this->session->id,
+                'label' => $this->session->label,
+                'date' => $this->session->starts_at?->format('D, j M'),
+                'time' => $this->session->starts_at?->format('g:i A'),
+            ] : null),
             'tier' => $this->whenLoaded('tier', fn () => [
                 'id' => $this->tier->id,
                 'name' => $this->tier->name,

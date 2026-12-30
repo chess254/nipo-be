@@ -3,9 +3,12 @@
 namespace App\Services;
 
 use App\Dto\EventData;
+use App\Dto\SessionData;
 use App\Exceptions\ApiException;
 use App\Models\Event;
+use App\Models\EventSession;
 use App\Models\User;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 class EventService
@@ -17,13 +20,14 @@ class EventService
 
         return DB::transaction(function () use ($data, $host) {
             $event = Event::create([
-                ...$data->toAttributes(),
+                ...$this->attributes($data),
                 'host_id' => $host->id,
                 'tag' => 'New Drop',
                 'verified' => false,
             ]);
 
-            $this->syncTiers($event, $data);
+            $sessions = $this->syncSessions($event, $data);
+            $this->syncTiers($event, $data, $sessions);
 
             return $event;
         });
@@ -34,11 +38,15 @@ class EventService
         $this->requireOwner($event, $actor);
 
         return DB::transaction(function () use ($event, $data) {
-            $event->update($data->toAttributes());
+            $event->update($this->attributes($data));
+            // Recreate sessions + tiers atomically. orders.session_id is
+            // nullOnDelete, so sold sessions unlink rather than block edits.
+            $event->sessions()->delete();
+            $sessions = $this->syncSessions($event, $data);
             $event->tiers()->delete();
-            $this->syncTiers($event, $data);
+            $this->syncTiers($event, $data, $sessions);
 
-            return $event->fresh('tiers');
+            return $event->fresh(['tiers', 'sessions']);
         });
     }
 
@@ -47,6 +55,67 @@ class EventService
         $this->requireOwner($event, $actor);
 
         $event->delete();
+    }
+
+    /** @return array<string, mixed> */
+    private function attributes(EventData $data): array
+    {
+        $attributes = $data->toAttributes();
+
+        // When explicit sessions are given, the event starts at the
+        // earliest session — starts_at becomes a derived sort key.
+        if ($data->sessions !== []) {
+            $attributes['starts_at'] = collect($data->sessions)
+                ->map(fn ($s) => $s->startsAt)
+                ->min();
+        }
+
+        return $attributes;
+    }
+
+    /**
+     * @return Collection<int, EventSession> Created sessions in payload order.
+     */
+    private function syncSessions(Event $event, EventData $data): Collection
+    {
+        // No explicit sessions → single all-days session mirroring starts_at
+        $sessions = $data->sessions !== []
+            ? collect($data->sessions)
+            : collect([new SessionData(startsAt: $data->startsAt, label: 'All days')]);
+
+        return $sessions->values()->map(function ($session, int $i) use ($event) {
+            return $event->sessions()->create([
+                'starts_at' => $session->startsAt,
+                'label' => $session->label,
+                'sort_order' => $session->sortOrder ?: $i,
+            ]);
+        });
+    }
+
+    /** @param  Collection<int, EventSession>  $sessions */
+    private function syncTiers(Event $event, EventData $data, Collection $sessions): void
+    {
+        foreach ($data->tiers as $i => $tier) {
+            $sessionId = null;
+            if ($tier->sessionIndex !== null) {
+                $session = $sessions->get($tier->sessionIndex);
+                if (! $session) {
+                    throw ApiException::unprocessable(
+                        "Tier \"{$tier->name}\" references a session that doesn't exist."
+                    );
+                }
+                $sessionId = $session->id;
+            }
+
+            $event->tiers()->create([
+                'session_id' => $sessionId,
+                'name' => $tier->name,
+                'price' => $tier->price,
+                'capacity' => $tier->capacity,
+                'perks' => $tier->perks,
+                'sort_order' => $i,
+            ]);
+        }
     }
 
     private function requireHost(User $user): void
@@ -60,18 +129,6 @@ class EventService
     {
         if (! $actor->isHost() || $event->host_id !== $actor->id) {
             throw ApiException::forbidden('You can only manage your own events.');
-        }
-    }
-
-    private function syncTiers(Event $event, EventData $data): void
-    {
-        foreach ($data->tiers as $i => $tier) {
-            $event->tiers()->create([
-                'name' => $tier->name,
-                'price' => $tier->price,
-                'perks' => $tier->perks,
-                'sort_order' => $i,
-            ]);
         }
     }
 }
