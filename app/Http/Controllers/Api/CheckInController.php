@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Enums\OrderStatus;
 use App\Exceptions\ApiException;
 use App\Http\Controllers\Api\Concerns\AuthorizesEventBooks;
 use App\Http\Controllers\Controller;
@@ -14,6 +15,7 @@ use App\Services\CheckInService;
 use App\Support\Qr;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class CheckInController extends Controller
 {
@@ -147,6 +149,50 @@ class CheckInController extends Controller
     }
 
     /**
+     * Host attendee list — every paid order's buyer + per-ticket
+     * check-in counts. ?format=csv streams a spreadsheet.
+     */
+    public function attendees(Request $request, Event $event)
+    {
+        $this->guardBooks($request, $event);
+
+        $orders = Order::where('event_id', $event->id)
+            ->where('status', OrderStatus::Paid)
+            ->with(['user:id,name,email,phone', 'tier:id,name', 'session:id,label'])
+            ->orderByDesc('paid_at')
+            ->get();
+
+        $checkedIn = CheckIn::where('event_id', $event->id)
+            ->where('result', CheckIn::RESULT_ADMITTED)
+            ->whereNotNull('order_id')
+            ->selectRaw('order_id, count(distinct ticket_id) as attended')
+            ->groupBy('order_id')
+            ->pluck('attended', 'order_id');
+
+        $rows = $orders->map(fn (Order $o) => [
+            'order_code' => $o->order_code,
+            'invoice_number' => $o->invoice_number,
+            'buyer' => $o->user?->name,
+            'email' => $o->user?->email,
+            'phone' => $o->phone ?? $o->user?->phone,
+            'tier' => $o->tier?->name,
+            'session' => $o->session?->label,
+            'quantity' => $o->quantity,
+            'attendee_names' => implode(', ', array_filter($o->attendee_names ?? [])),
+            'total' => (float) $o->total,
+            'currency' => $o->currency,
+            'paid_at' => $o->paid_at?->toIso8601String(),
+            'attended' => (int) ($checkedIn[$o->id] ?? 0),
+        ]);
+
+        if ($request->query('format') === 'csv') {
+            return $this->attendeesCsv($event, $rows);
+        }
+
+        return response()->json(['data' => $rows->values()]);
+    }
+
+    /**
      * Attendee's own tickets with scannable QR payloads — one per unit
      * on the order. Buyer, event host, or admin.
      */
@@ -170,12 +216,37 @@ class CheckInController extends Controller
             ->map(fn (Ticket $t) => [
                 'id' => $t->id,
                 'ticket_code' => $t->ticket_code,
+                'attendee_name' => $t->attendee_name,
                 'status' => $t->status,
                 'session' => $t->session?->label,
                 'qr' => Qr::svgDataUri($t->ticket_code),
             ]);
 
         return response()->json(['data' => $tickets]);
+    }
+
+    /** @return StreamedResponse */
+    private function attendeesCsv(Event $event, $rows)
+    {
+        $filename = 'attendees-'.$event->id.'-'.now()->format('Ymd').'.csv';
+
+        return response()->streamDownload(function () use ($rows) {
+            $out = fopen('php://output', 'w');
+            fputcsv($out, [
+                'Order', 'Invoice', 'Buyer', 'Email', 'Phone', 'Tier',
+                'Session', 'Qty', 'Attendee names', 'Total', 'Currency',
+                'Paid at', 'Attended',
+            ]);
+            foreach ($rows as $r) {
+                fputcsv($out, [
+                    $r['order_code'], $r['invoice_number'], $r['buyer'],
+                    $r['email'], $r['phone'], $r['tier'], $r['session'],
+                    $r['quantity'], $r['attendee_names'], $r['total'],
+                    $r['currency'], $r['paid_at'], $r['attended'],
+                ]);
+            }
+            fclose($out);
+        }, $filename, ['Content-Type' => 'text/csv']);
     }
 
     /** @return array<string, mixed> */
@@ -188,7 +259,8 @@ class CheckInController extends Controller
             'result' => $checkIn->result,
             'reject_reason' => $checkIn->reject_reason,
             'via' => $checkIn->band_id ? 'band' : 'ticket',
-            'attendee' => $checkIn->ticket?->order?->user?->name,
+            'attendee' => $checkIn->ticket?->attendee_name
+                ?? $checkIn->ticket?->order?->user?->name,
             'tier' => $checkIn->ticket?->order?->tier?->name,
             'ticket_code' => $checkIn->ticket?->ticket_code,
             'band_code' => $checkIn->band?->code,

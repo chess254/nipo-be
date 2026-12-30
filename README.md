@@ -119,19 +119,36 @@ is settled.
 
 ### Payment providers
 
-Checkout currently **simulates** M-Pesa STK push: orders are created
-`pending`, then `POST /api/orders/{id}/confirm` settles them
-(`outcome: success|failure`). This endpoint is the dev stand-in for a
-real provider webhook keyed on `checkout_request_id`.
+**M-Pesa (Daraja) is integrated.** When `MPESA_*` env vars are set,
+placing an order fires a real STK push via `App\Services\MpesaService`
+(OAuth token → `stkpush`, shortcode identified by `BusinessShortCode`).
+Safaricom then POSTs the result to `MPESA_CALLBACK_URL`
+(`POST /api/webhooks/mpesa`, public, no auth) which resolves the order
+by `CheckoutRequestID` and runs the same
+`OrderService::confirmPayment()` path as the dev confirm endpoint —
+ledger, tickets, receipt email all fire identically.
 
-To go live with Safaricom Daraja:
+When `MPESA_*` are unset the platform falls back to the **simulated**
+flow: orders are created `pending`, then
+`POST /api/orders/{id}/confirm { outcome: success|failure }` settles
+them — this is the dev stand-in for the webhook.
 
-1. Get a Daraja app + passkey (sandbox first).
-2. Replace the confirm endpoint with `POST /api/webhooks/mpesa`
-   validating `checkout_request_id` → order, then call the same
-   `OrderService::confirmPayment()` path (or a service variant that
-   doesn't require the buyer's user context).
-3. `PaymentProvider` enum already has `mpesa` / `airtel` cases.
+Env vars: `MPESA_CONSUMER_KEY`, `MPESA_CONSUMER_SECRET`,
+`MPESA_SHORTCODE`, `MPESA_PASSKEY`, `MPESA_ENV` (`sandbox`|`production`),
+`MPESA_CALLBACK_URL` (must be publicly reachable HTTPS in production —
+use a tunnel like ngrok for local testing). Airtel Money remains
+simulated-only (`airtel_money` provider uses the dev confirm path).
+
+### Auth / password reset
+
+`POST /api/forgot-password { email }` → always 200 (no account
+enumeration) and emails a reset link via `ResetPasswordNotification`,
+which points at `{FRONTEND_URL}/reset-password?token=…&email=…`.
+`POST /api/reset-password { email, token, password, password_confirmation }`
+completes it (Laravel password broker; tokens expire per
+`auth.passwords.users.expire`, default 60 min). A successful reset
+deletes all of the user's Sanctum tokens — existing sessions die.
+Set `FRONTEND_URL` to the deployed Next.js origin in production.
 
 ### Accounting / fees
 
@@ -312,6 +329,16 @@ on `/tickets`.
 - `GET /api/events/{id}/checkins` — live feed of recent scans.
 - `GET /api/events/{id}/bands?status=` — band pool status.
 - `POST /api/events/{id}/bands/{band}/deactivate` — kill a lost band.
+- `GET /api/events/{id}/attendees` — host attendee list: every paid
+  order with buyer, contact, tier, session, attendee names, total and
+  per-order check-in count. `?format=csv` streams a spreadsheet.
+  (Host/admin only.)
+
+**Per-ticket attendee names:** buyers can optionally supply one name
+per ticket at checkout (`attendee_names` on `POST /api/orders` —
+all-or-nothing, must match quantity). Names land on
+`tickets.attendee_name` at issue time and drive the gate display
+("Welcome, Jane") plus the attendees list/CSV.
 
 Design note: there is deliberately **no checkout/exit scan** — without
 an exit signal the system can't distinguish "inside" from "left and
@@ -321,7 +348,7 @@ two gates seconds apart) are visible in `check_ins` for review.
 ## 9. Testing
 
 ```bash
-php artisan test          # PHPUnit feature suite (~91 tests)
+php artisan test          # PHPUnit feature suite (~106 tests)
 vendor/bin/pint           # Laravel Pint formatting
 ```
 

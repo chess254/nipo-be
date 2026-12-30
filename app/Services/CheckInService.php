@@ -38,12 +38,15 @@ class CheckInService
      */
     public function issueTickets(Order $order): void
     {
+        $names = $order->attendee_names ?? [];
+
         for ($i = 0; $i < $order->quantity; $i++) {
             Ticket::create([
                 'order_id' => $order->id,
                 'event_id' => $order->event_id,
                 'session_id' => $order->session_id,
                 'ticket_code' => $this->generateTicketCode(),
+                'attendee_name' => $names[$i] ?? null,
                 'status' => Ticket::STATUS_VALID,
             ]);
         }
@@ -263,7 +266,7 @@ class CheckInService
     public function recentCheckIns(Event $event, int $limit = 25)
     {
         return CheckIn::where('event_id', $event->id)
-            ->with(['ticket.order.user:id,name', 'band:id,code,color'])
+            ->with(['ticket.order.user:id,name', 'ticket:id,attendee_name', 'band:id,code,color'])
             ->latest()
             ->limit($limit)
             ->get()
@@ -272,7 +275,7 @@ class CheckInService
                 'result' => $c->result,
                 'reject_reason' => $c->reject_reason,
                 'via' => $c->band_id ? 'band' : 'ticket',
-                'attendee' => $c->ticket?->order?->user?->name,
+                'attendee' => $c->ticket?->attendee_name ?? $c->ticket?->order?->user?->name,
                 'ticket_code' => $c->ticket?->ticket_code,
                 'band_code' => $c->band?->code,
                 'band_color' => $c->band?->color,

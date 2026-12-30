@@ -23,6 +23,7 @@ class OrderService
         private readonly OrderRepository $orders,
         private readonly LedgerService $ledger,
         private readonly CheckInService $checkIns,
+        private readonly MpesaService $mpesa,
     ) {}
 
     /**
@@ -44,7 +45,17 @@ class OrderService
             $this->assertAvailable($tier, $event, $data->quantity);
             $this->assertNoDuplicatePending($buyer->id, $data->tierId);
 
-            return $this->orders->create([
+            $names = array_values(array_filter(
+                array_map('trim', $data->attendeeNames),
+                fn ($n) => $n !== ''
+            ));
+            if ($names !== [] && count($names) !== $data->quantity) {
+                throw ApiException::unprocessable(
+                    'Provide exactly one attendee name per ticket.'
+                );
+            }
+
+            $order = $this->orders->create([
                 'user_id' => $buyer->id,
                 'order_code' => $this->generateOrderCode(),
                 'checkout_request_id' => 'ws_CO_'.strtoupper(Str::random(12)),
@@ -57,9 +68,19 @@ class OrderService
                 'currency' => $event->currency,
                 'provider' => PaymentProvider::from($data->provider),
                 'phone' => $data->phone,
+                'attendee_names' => $names === [] ? null : $names,
                 'status' => OrderStatus::Pending,
                 'purchased_at' => now(),
             ]);
+
+            // Live M-Pesa: fire the STK push now — the webhook settles
+            // the order when the customer approves. Dev/sandbox without
+            // credentials keeps the simulated confirm flow.
+            if ($order->provider === PaymentProvider::Mpesa && $this->mpesa->isConfigured()) {
+                $this->mpesa->stkPush($order);
+            }
+
+            return $order;
         });
     }
 

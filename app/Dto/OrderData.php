@@ -10,6 +10,8 @@ final readonly class OrderData
         public int $quantity,
         public string $provider,
         public string $phone,
+        /** @var list<string> */
+        public array $attendeeNames = [],
     ) {}
 
     /** @param  array<string, mixed>  $data */
@@ -21,6 +23,7 @@ final readonly class OrderData
             quantity: (int) $data['quantity'],
             provider: $data['provider'],
             phone: $data['phone'],
+            attendeeNames: array_values($data['attendee_names'] ?? []),
         );
     }
 }

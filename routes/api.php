@@ -4,6 +4,7 @@ use App\Http\Controllers\Api\AccountingController;
 use App\Http\Controllers\Api\AuthController;
 use App\Http\Controllers\Api\CheckInController;
 use App\Http\Controllers\Api\EventController;
+use App\Http\Controllers\Api\MpesaWebhookController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\PayoutController;
 use Illuminate\Support\Facades\Route;
@@ -12,7 +13,12 @@ Route::get('/user', [AuthController::class, 'me'])->middleware('auth:sanctum');
 
 Route::post('/register', [AuthController::class, 'register']);
 Route::post('/login', [AuthController::class, 'login']);
+Route::post('/forgot-password', [AuthController::class, 'forgotPassword']);
+Route::post('/reset-password', [AuthController::class, 'resetPassword']);
 Route::post('/logout', [AuthController::class, 'logout'])->middleware('auth:sanctum');
+
+// Payment provider callbacks — no auth, idempotent by checkout_request_id
+Route::post('/webhooks/mpesa', MpesaWebhookController::class)->name('webhooks.mpesa');
 
 Route::prefix('events')->group(function () {
     Route::get('/', [EventController::class, 'index']);
@@ -44,6 +50,7 @@ Route::prefix('events')->group(function () {
         Route::post('/tickets/band', [CheckInController::class, 'bindBand'])->whereNumber('event');
         Route::get('/tickets/{order}/list', [CheckInController::class, 'orderTickets'])->whereNumber('event')->whereNumber('order');
         Route::get('/attendance', [CheckInController::class, 'attendance'])->whereNumber('event');
+        Route::get('/attendees', [CheckInController::class, 'attendees'])->whereNumber('event');
         Route::get('/checkins', [CheckInController::class, 'checkIns'])->whereNumber('event');
     });
 });

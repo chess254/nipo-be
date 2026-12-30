@@ -29,6 +29,7 @@ class Order extends Model
         'currency',
         'provider',
         'phone',
+        'attendee_names',
         'status',
         'purchased_at',
         'paid_at',
@@ -41,6 +42,7 @@ class Order extends Model
         return [
             'status' => OrderStatus::class,
             'provider' => PaymentProvider::class,
+            'attendee_names' => 'array',
             'purchased_at' => 'datetime',
             'paid_at' => 'datetime',
             'refunded_at' => 'datetime',

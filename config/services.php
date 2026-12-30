@@ -35,4 +35,22 @@ return [
         ],
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Safaricom Daraja (M-Pesa)
+    |--------------------------------------------------------------------------
+    | consumer_key/secret: Daraja app credentials (sandbox or production).
+    | shortcode: till/paybill number receiving payments.
+    | passkey: Lipa na M-Pesa online passkey for the shortcode.
+    | env: sandbox | production — switches the API base URL.
+    */
+    'mpesa' => [
+        'consumer_key' => env('MPESA_CONSUMER_KEY'),
+        'consumer_secret' => env('MPESA_CONSUMER_SECRET'),
+        'shortcode' => env('MPESA_SHORTCODE'),
+        'passkey' => env('MPESA_PASSKEY'),
+        'env' => env('MPESA_ENV', 'sandbox'),
+        'callback_url' => env('MPESA_CALLBACK_URL'),
+    ],
+
 ];
