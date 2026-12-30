@@ -41,6 +41,7 @@ class PayoutController extends Controller
             $user,
             (float) $request->validated('amount'),
             $request->validated('note'),
+            $request->validated('destination'),
         );
 
         return PayoutResource::make($payout->load(['user:id,name', 'event:id,title']))
@@ -52,19 +53,32 @@ class PayoutController extends Controller
     {
         $this->guardAdmin($request);
 
+        $status = $request->query('status');
+
         return PayoutResource::collection(
             Payout::with(['user:id,name', 'event:id,title'])
+                ->when(in_array($status, ['pending', 'processing', 'paid', 'rejected'], true),
+                    fn ($q) => $q->where('status', $status))
                 ->orderByDesc('id')
                 ->paginate(25)
         );
     }
 
-    /** Admin marks a payout paid — posts DR Host Payable / CR Collections. */
+    /** Admin approves a payout — moves it into "in transit" (1200). */
     public function pay(Request $request, Payout $payout): JsonResponse
     {
         $admin = $this->guardAdmin($request);
 
         return PayoutResource::make($this->payouts->pay($payout, $admin))
+            ->response();
+    }
+
+    /** Admin confirms the disbursement settled — clears 1200 to collections. */
+    public function settle(Request $request, Payout $payout): JsonResponse
+    {
+        $admin = $this->guardAdmin($request);
+
+        return PayoutResource::make($this->payouts->settle($payout, $admin))
             ->response();
     }
 

@@ -16,6 +16,7 @@ class JournalEntryResource extends JsonResource
             'event_id' => $this->event_id,
             'entry_date' => $this->entry_date?->toDateString(),
             'memo' => $this->memo,
+            'type' => $this->type ?? 'adjustment',
             'status' => $this->status->value,
             'reference' => $this->whenLoaded('reference', fn () => $this->reference ? [
                 'type' => class_basename($this->reference),

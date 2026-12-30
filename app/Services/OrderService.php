@@ -6,12 +6,15 @@ use App\Dto\OrderData;
 use App\Enums\OrderStatus;
 use App\Enums\PaymentProvider;
 use App\Exceptions\ApiException;
+use App\Mail\OrderReceipt;
 use App\Models\Event;
 use App\Models\Order;
+use App\Models\Refund;
 use App\Models\TicketTier;
 use App\Models\User;
 use App\Repositories\OrderRepository;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 
 class OrderService
@@ -19,6 +22,8 @@ class OrderService
     public function __construct(
         private readonly OrderRepository $orders,
         private readonly LedgerService $ledger,
+        private readonly CheckInService $checkIns,
+        private readonly MpesaService $mpesa,
     ) {}
 
     /**
@@ -40,7 +45,17 @@ class OrderService
             $this->assertAvailable($tier, $event, $data->quantity);
             $this->assertNoDuplicatePending($buyer->id, $data->tierId);
 
-            return $this->orders->create([
+            $names = array_values(array_filter(
+                array_map('trim', $data->attendeeNames),
+                fn ($n) => $n !== ''
+            ));
+            if ($names !== [] && count($names) !== $data->quantity) {
+                throw ApiException::unprocessable(
+                    'Provide exactly one attendee name per ticket.'
+                );
+            }
+
+            $order = $this->orders->create([
                 'user_id' => $buyer->id,
                 'order_code' => $this->generateOrderCode(),
                 'checkout_request_id' => 'ws_CO_'.strtoupper(Str::random(12)),
@@ -53,9 +68,19 @@ class OrderService
                 'currency' => $event->currency,
                 'provider' => PaymentProvider::from($data->provider),
                 'phone' => $data->phone,
+                'attendee_names' => $names === [] ? null : $names,
                 'status' => OrderStatus::Pending,
                 'purchased_at' => now(),
             ]);
+
+            // Live M-Pesa: fire the STK push now — the webhook settles
+            // the order when the customer approves. Dev/sandbox without
+            // credentials keeps the simulated confirm flow.
+            if ($order->provider === PaymentProvider::Mpesa && $this->mpesa->isConfigured()) {
+                $this->mpesa->stkPush($order);
+            }
+
+            return $order;
         });
     }
 
@@ -70,35 +95,82 @@ class OrderService
             throw ApiException::forbidden('You can only confirm your own orders.');
         }
 
-        return DB::transaction(function () use ($order, $actor, $success) {
+        $settled = DB::transaction(function () use ($order, $actor, $success) {
             if ($success) {
+                $order->invoice_number ??= $this->generateInvoiceNumber($order);
+                $order->save();
                 $order->markAsPaid();
                 $this->ledger->recordSale($order->fresh('event'), $actor);
+                $this->checkIns->issueTickets($order);
             } else {
                 $order->markAsFailed();
             }
 
-            return $order->fresh(['event', 'tier', 'session']);
+            return $order->fresh(['event', 'tier', 'session', 'user']);
         });
+
+        // Receipt email goes out after the transaction commits.
+        if ($settled->status === OrderStatus::Paid && $settled->user?->email) {
+            Mail::to($settled->user->email)
+                ->send(new OrderReceipt($settled));
+        }
+
+        return $settled->fresh(['event', 'tier', 'session']);
     }
 
     /**
-     * Refunds a paid order — event host or platform admin only.
-     * Reverses the ledger entries posted at sale time.
+     * Refunds a paid order (full or partial) — event host or platform
+     * admin only. Each refund is a first-class Refund row with its own
+     * ledger entry, so partial refunds can accumulate safely.
      */
-    public function refund(Order $order, User $actor): Order
-    {
+    public function refund(
+        Order $order,
+        User $actor,
+        ?float $amount = null,
+        ?string $reason = null,
+        string $kind = Refund::KIND_REFUND,
+    ): Order {
         $order->loadMissing('event.host');
         $isHost = $order->event?->host_id === $actor->id;
-        if (! $isHost && ! $actor->isAdmin()) {
+        $isAdmin = $actor->isAdmin();
+
+        if ($kind === Refund::KIND_CHARGEBACK && ! $isAdmin) {
+            throw ApiException::forbidden('Only an admin can record a chargeback.');
+        }
+        if (! $isHost && ! $isAdmin) {
             throw ApiException::forbidden('Only the event host or an admin can refund orders.');
         }
 
-        return DB::transaction(function () use ($order, $actor) {
-            $order->markAsRefunded();
-            $this->ledger->recordRefund($order->fresh('event'), $actor);
+        return DB::transaction(function () use ($order, $actor, $amount, $reason, $kind) {
+            $order = Order::lockForUpdate()->findOrFail($order->id);
+            $amount ??= $order->refundableAmount();
 
-            return $order->fresh(['event', 'tier', 'session']);
+            if ($amount <= 0 || $amount > $order->refundableAmount() + 0.001) {
+                throw ApiException::unprocessable(
+                    "Refund amount must be between 0 and {$order->refundableAmount()}."
+                );
+            }
+
+            $refund = Refund::create([
+                'order_id' => $order->id,
+                'kind' => $kind,
+                'amount' => round($amount, 2),
+                'currency' => $order->currency,
+                'reason' => $reason,
+                'created_by' => $actor->id,
+            ]);
+
+            $entry = $this->ledger->recordRefund($refund->load('order.event', 'order.session'), $actor);
+            $refund->update(['journal_entry_id' => $entry->id]);
+
+            $order->applyRefund((float) $refund->amount);
+
+            // Fully refunded orders kill their tickets and wristbands.
+            if ($order->status === OrderStatus::Refunded) {
+                $this->checkIns->voidForOrder($order);
+            }
+
+            return $order->fresh(['event', 'tier', 'session', 'refunds']);
         });
     }
 
@@ -170,6 +242,12 @@ class OrderService
                 'You already have a pending order for this ticket.'
             );
         }
+    }
+
+    /** Fiscal invoice number, e.g. INV-202612-000042. */
+    private function generateInvoiceNumber(Order $order): string
+    {
+        return 'INV-'.now()->format('Ym').'-'.str_pad((string) $order->id, 6, '0', STR_PAD_LEFT);
     }
 
     private function generateOrderCode(): string

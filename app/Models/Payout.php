@@ -14,6 +14,8 @@ class Payout extends Model
         'currency',
         'status',
         'note',
+        'destination',
+        'settle_after',
         'paid_at',
         'journal_entry_id',
     ];
@@ -23,6 +25,7 @@ class Payout extends Model
         return [
             'amount' => 'decimal:2',
             'paid_at' => 'datetime',
+            'settle_after' => 'datetime',
         ];
     }
 

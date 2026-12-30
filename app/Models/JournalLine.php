@@ -11,6 +11,7 @@ class JournalLine extends Model
         'journal_entry_id',
         'account_id',
         'event_id',
+        'session_id',
         'debit',
         'credit',
         'currency',
@@ -25,6 +26,13 @@ class JournalLine extends Model
         ];
     }
 
+    protected static function booted(): void
+    {
+        // Ledger lines are immutable once written.
+        static::updating(fn () => throw new \LogicException('Journal lines cannot be modified.'));
+        static::deleting(fn () => throw new \LogicException('Journal lines cannot be deleted.'));
+    }
+
     public function entry(): BelongsTo
     {
         return $this->belongsTo(JournalEntry::class, 'journal_entry_id');
@@ -33,6 +41,11 @@ class JournalLine extends Model
     public function account(): BelongsTo
     {
         return $this->belongsTo(Account::class);
+    }
+
+    public function session(): BelongsTo
+    {
+        return $this->belongsTo(EventSession::class, 'session_id');
     }
 
     public function event(): BelongsTo

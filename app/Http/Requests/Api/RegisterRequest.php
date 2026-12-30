@@ -21,7 +21,9 @@ class RegisterRequest extends FormRequest
             'email' => ['required', 'email', 'max:190', 'unique:users,email'],
             'phone' => ['nullable', 'string', 'regex:/^\+?[0-9\s-]{9,15}$/', 'unique:users,phone'],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
-            'role' => ['nullable', Rule::enum(UserRole::class)],
+            // Public sign-up is attendee/host only — admin is provisioned
+            // out-of-band (seeder / tinker), never self-registered.
+            'role' => ['nullable', Rule::in([UserRole::Attendee->value, UserRole::Host->value])],
             'bio' => ['nullable', 'string', 'max:500'],
             'venue_name' => ['nullable', 'string', 'max:120', 'required_if:role,'.UserRole::Host->value],
         ];

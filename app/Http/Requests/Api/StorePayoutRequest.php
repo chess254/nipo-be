@@ -17,6 +17,7 @@ class StorePayoutRequest extends FormRequest
         return [
             'amount' => ['required', 'numeric', 'min:0.01'],
             'note' => ['nullable', 'string', 'max:500'],
+            'destination' => ['nullable', 'string', 'max:255'],
         ];
     }
 }

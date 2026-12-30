@@ -8,6 +8,7 @@ use App\Exceptions\ApiException;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Order extends Model
 {
@@ -17,6 +18,7 @@ class Order extends Model
     protected $fillable = [
         'user_id',
         'order_code',
+        'invoice_number',
         'checkout_request_id',
         'event_id',
         'session_id',
@@ -27,10 +29,12 @@ class Order extends Model
         'currency',
         'provider',
         'phone',
+        'attendee_names',
         'status',
         'purchased_at',
         'paid_at',
         'refunded_at',
+        'refunded_amount',
     ];
 
     protected function casts(): array
@@ -38,9 +42,11 @@ class Order extends Model
         return [
             'status' => OrderStatus::class,
             'provider' => PaymentProvider::class,
+            'attendee_names' => 'array',
             'purchased_at' => 'datetime',
             'paid_at' => 'datetime',
             'refunded_at' => 'datetime',
+            'refunded_amount' => 'decimal:2',
         ];
     }
 
@@ -69,7 +75,14 @@ class Order extends Model
         $this->transitionTo(OrderStatus::Failed);
     }
 
-    public function markAsRefunded(): void
+    /** Amount still refundable on this order. */
+    public function refundableAmount(): float
+    {
+        return round((float) $this->total - (float) $this->refunded_amount, 2);
+    }
+
+    /** Records a (possibly partial) refund against this paid order. */
+    public function applyRefund(float $amount): void
     {
         if ($this->status !== OrderStatus::Paid) {
             throw ApiException::unprocessable(
@@ -77,7 +90,15 @@ class Order extends Model
             );
         }
 
-        $this->update(['status' => OrderStatus::Refunded, 'refunded_at' => now()]);
+        $updates = ['refunded_amount' => $this->refundableAmount() >= $amount
+            ? round((float) $this->refunded_amount + $amount, 2)
+            : $this->total];
+
+        if ($updates['refunded_amount'] >= (float) $this->total) {
+            $updates += ['status' => OrderStatus::Refunded, 'refunded_at' => now()];
+        }
+
+        $this->update($updates);
     }
 
     private function transitionTo(OrderStatus $status, array $extra = []): void
@@ -110,5 +131,10 @@ class Order extends Model
     public function session(): BelongsTo
     {
         return $this->belongsTo(EventSession::class, 'session_id');
+    }
+
+    public function refunds(): HasMany
+    {
+        return $this->hasMany(Refund::class);
     }
 }

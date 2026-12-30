@@ -22,6 +22,7 @@ class JournalLineResource extends JsonResource
             'debit' => (float) $this->debit,
             'credit' => (float) $this->credit,
             'currency' => $this->currency,
+            'session_id' => $this->session_id,
             'memo' => $this->memo,
         ];
     }

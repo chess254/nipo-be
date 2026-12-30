@@ -22,6 +22,8 @@ class StoreOrderRequest extends FormRequest
             'quantity' => ['required', 'integer', 'min:1', 'max:10'],
             'provider' => ['required', Rule::enum(PaymentProvider::class)],
             'phone' => ['required', 'string', 'regex:/^\+?[0-9\s-]{9,15}$/'],
+            'attendee_names' => ['nullable', 'array', 'min:1', 'max:10'],
+            'attendee_names.*' => ['string', 'max:120'],
         ];
     }
 }
