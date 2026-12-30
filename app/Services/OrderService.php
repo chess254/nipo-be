@@ -16,7 +16,10 @@ use Illuminate\Support\Str;
 
 class OrderService
 {
-    public function __construct(private readonly OrderRepository $orders) {}
+    public function __construct(
+        private readonly OrderRepository $orders,
+        private readonly LedgerService $ledger,
+    ) {}
 
     /**
      * Creates a pending order that reserves its tickets until payment
@@ -67,13 +70,36 @@ class OrderService
             throw ApiException::forbidden('You can only confirm your own orders.');
         }
 
-        if ($success) {
-            $order->markAsPaid();
-        } else {
-            $order->markAsFailed();
+        return DB::transaction(function () use ($order, $actor, $success) {
+            if ($success) {
+                $order->markAsPaid();
+                $this->ledger->recordSale($order->fresh('event'), $actor);
+            } else {
+                $order->markAsFailed();
+            }
+
+            return $order->fresh(['event', 'tier', 'session']);
+        });
+    }
+
+    /**
+     * Refunds a paid order — event host or platform admin only.
+     * Reverses the ledger entries posted at sale time.
+     */
+    public function refund(Order $order, User $actor): Order
+    {
+        $order->loadMissing('event.host');
+        $isHost = $order->event?->host_id === $actor->id;
+        if (! $isHost && ! $actor->isAdmin()) {
+            throw ApiException::forbidden('Only the event host or an admin can refund orders.');
         }
 
-        return $order->fresh(['event', 'tier', 'session']);
+        return DB::transaction(function () use ($order, $actor) {
+            $order->markAsRefunded();
+            $this->ledger->recordRefund($order->fresh('event'), $actor);
+
+            return $order->fresh(['event', 'tier', 'session']);
+        });
     }
 
     /**

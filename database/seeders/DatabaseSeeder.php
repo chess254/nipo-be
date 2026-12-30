@@ -29,6 +29,14 @@ class DatabaseSeeder extends Seeder
             'role' => UserRole::Attendee,
         ]);
 
+        User::create([
+            'name' => 'Platform Admin',
+            'email' => 'admin@nipo.demo',
+            'phone' => '+254700000003',
+            'password' => Hash::make('password'),
+            'role' => UserRole::Admin,
+        ]);
+
         $this->call(EventSeeder::class);
     }
 }

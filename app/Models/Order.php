@@ -30,6 +30,7 @@ class Order extends Model
         'status',
         'purchased_at',
         'paid_at',
+        'refunded_at',
     ];
 
     protected function casts(): array
@@ -39,6 +40,7 @@ class Order extends Model
             'provider' => PaymentProvider::class,
             'purchased_at' => 'datetime',
             'paid_at' => 'datetime',
+            'refunded_at' => 'datetime',
         ];
     }
 
@@ -65,6 +67,17 @@ class Order extends Model
     public function markAsFailed(): void
     {
         $this->transitionTo(OrderStatus::Failed);
+    }
+
+    public function markAsRefunded(): void
+    {
+        if ($this->status !== OrderStatus::Paid) {
+            throw ApiException::unprocessable(
+                "Only paid orders can be refunded — {$this->order_code} is {$this->status->value}."
+            );
+        }
+
+        $this->update(['status' => OrderStatus::Refunded, 'refunded_at' => now()]);
     }
 
     private function transitionTo(OrderStatus $status, array $extra = []): void

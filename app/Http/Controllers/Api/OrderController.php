@@ -55,6 +55,44 @@ class OrderController extends Controller
         return response()->json(['order' => $this->orderPayload($settled)]);
     }
 
+    /** Host or admin refunds a paid order — reverses ledger entries. */
+    public function refund(Request $request, Order $order)
+    {
+        return response()->json([
+            'order' => $this->orderPayload(
+                $this->orderService->refund($order, $request->user())
+            ),
+        ]);
+    }
+
+    /**
+     * Printable receipt — ?format=pdf downloads a PDF, otherwise HTML
+     * with a print button. Visible to the buyer, event host, or admin.
+     */
+    public function receipt(Request $request, Order $order)
+    {
+        $order->loadMissing(['event', 'tier', 'session', 'user']);
+        $user = $request->user();
+
+        $allowed = $order->user_id === $user->id
+            || $order->event?->host_id === $user->id
+            || $user->isAdmin();
+
+        if (! $allowed) {
+            abort(403);
+        }
+
+        $view = view('documents.receipt', ['order' => $order]);
+
+        if ($request->query('format') === 'pdf') {
+            return \Barryvdh\DomPDF\Facade\Pdf::loadHTML($view->render())
+                ->setPaper('a4')
+                ->download("receipt-{$order->order_code}.pdf");
+        }
+
+        return $view;
+    }
+
     /** @return array<string, mixed> */
     private function orderPayload(Order $order): array
     {
