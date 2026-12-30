@@ -26,7 +26,9 @@ Route::prefix('events')->group(function () {
         Route::get('/accounts', [AccountingController::class, 'index'])->whereNumber('event');
         Route::get('/ledger', [AccountingController::class, 'ledger'])->whereNumber('event');
         Route::get('/reports/trial-balance', [AccountingController::class, 'trialBalance'])->whereNumber('event');
+        Route::get('/reports/trial-balance/by-currency', [AccountingController::class, 'trialBalanceByCurrency'])->whereNumber('event');
         Route::get('/reports/income-statement', [AccountingController::class, 'incomeStatement'])->whereNumber('event');
+        Route::get('/reports/income-statement/by-currency', [AccountingController::class, 'incomeStatementByCurrency'])->whereNumber('event');
         Route::get('/statement', [AccountingController::class, 'statement'])->whereNumber('event');
         Route::post('/expenses', [AccountingController::class, 'storeExpense'])->whereNumber('event');
         Route::get('/payouts', [PayoutController::class, 'index'])->whereNumber('event');
@@ -42,8 +44,13 @@ Route::prefix('payouts')->middleware('auth:sanctum')->group(function () {
 
 Route::prefix('admin')->middleware('auth:sanctum')->group(function () {
     Route::get('/reports/trial-balance', [AccountingController::class, 'platformTrialBalance']);
+    Route::get('/reports/trial-balance/by-currency', [AccountingController::class, 'platformTrialBalanceByCurrency']);
+    Route::get('/reports/trial-balance.csv', [AccountingController::class, 'platformTrialBalanceCsv']);
     Route::get('/reports/income-statement', [AccountingController::class, 'platformIncomeStatement']);
+    Route::get('/reports/income-statement/by-currency', [AccountingController::class, 'platformIncomeStatementByCurrency']);
+    Route::get('/reports/aged-payables', [AccountingController::class, 'agedPayables']);
     Route::post('/journal-entries', [AccountingController::class, 'storeJournalEntry']);
+    Route::post('/journal-entries/{journalEntry}/reverse', [AccountingController::class, 'reverseJournalEntry'])->whereNumber('journalEntry');
 });
 
 Route::prefix('orders')->middleware('auth:sanctum')->group(function () {
@@ -51,5 +58,7 @@ Route::prefix('orders')->middleware('auth:sanctum')->group(function () {
     Route::post('/', [OrderController::class, 'store']);
     Route::post('/{order}/confirm', [OrderController::class, 'confirm'])->whereNumber('order');
     Route::post('/{order}/refund', [OrderController::class, 'refund'])->whereNumber('order');
+    Route::post('/{order}/chargeback', [OrderController::class, 'chargeback'])->whereNumber('order');
     Route::get('/{order}/receipt', [OrderController::class, 'receipt'])->whereNumber('order');
+    Route::get('/{order}/credit-note', [OrderController::class, 'creditNote'])->whereNumber('order');
 });

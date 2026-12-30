@@ -9,10 +9,14 @@ use App\Http\Requests\Api\StoreExpenseRequest;
 use App\Http\Requests\Api\StoreJournalEntryRequest;
 use App\Http\Resources\JournalEntryResource;
 use App\Models\Event;
+use App\Models\JournalEntry;
 use App\Services\AccountingService;
 use App\Services\LedgerService;
+use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Response;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AccountingController extends Controller
 {
@@ -30,6 +34,12 @@ class AccountingController extends Controller
 
         $rows = $this->accounting->trialBalance($event->id, $event->currency);
 
+        $grossSales = (float) $event->orders()
+            ->where('status', 'paid')
+            ->sum('total');
+        $refunded = (float) $event->orders()
+            ->sum('refunded_amount');
+
         return response()->json([
             'data' => $rows->map(fn ($r) => [
                 'code' => $r['account']->code,
@@ -41,6 +51,9 @@ class AccountingController extends Controller
             ])->values(),
             'currency' => $event->currency,
             'host_payable' => $this->ledger->balance('1100', $event->id, $event->currency),
+            'gross_sales' => round($grossSales, 2),
+            'refunded_amount' => round($refunded, 2),
+            'net_sales' => round($grossSales - $refunded, 2),
         ]);
     }
 
@@ -50,7 +63,14 @@ class AccountingController extends Controller
         $this->guardBooks($request, $event);
 
         return JournalEntryResource::collection(
-            $this->accounting->ledgerEntries($event->id, $event->currency)
+            $this->accounting->ledgerEntries(
+                $event->id,
+                $event->currency,
+                $request->query('type'),
+                $request->integer('session_id') ?: null,
+                $request->query('from'),
+                $request->query('to'),
+            )
         );
     }
 
@@ -64,30 +84,66 @@ class AccountingController extends Controller
         ]);
     }
 
+    /** Trial balance grouped per currency — never sums mixed currencies. */
+    public function trialBalanceByCurrency(Request $request, Event $event): JsonResponse
+    {
+        $this->guardBooks($request, $event);
+
+        return response()->json([
+            'data' => collect($this->accounting->trialBalanceByCurrency($event->id))
+                ->map(fn ($rows) => $rows->values()->all())
+                ->all(),
+        ]);
+    }
+
     public function incomeStatement(Request $request, Event $event): JsonResponse
     {
         $this->guardBooks($request, $event);
 
-        return response()->json($this->accounting->incomeStatement($event->id, $event->currency));
+        return response()->json(
+            $this->accounting->incomeStatement(
+                $event->id,
+                $event->currency,
+                $request->integer('session_id') ?: null,
+            )
+        );
+    }
+
+    /** Income statement grouped per currency. */
+    public function incomeStatementByCurrency(Request $request, Event $event): JsonResponse
+    {
+        $this->guardBooks($request, $event);
+
+        return response()->json([
+            'data' => $this->accounting->incomeStatementByCurrency($event->id),
+        ]);
     }
 
     /**
      * Printable settlement statement for the event — ?format=pdf
      * downloads a PDF, otherwise HTML with a print button.
+     * ?from=&to= restricts orders, payouts, and journal lines.
      */
     public function statement(Request $request, Event $event)
     {
         $this->guardBooks($request, $event);
         $event->loadMissing('host');
 
+        $from = $request->query('from');
+        $to = $request->query('to');
+
         $accounts = $this->accounting->trialBalance($event->id, $event->currency)->values();
 
-        $gross = (float) $event->orders()
-            ->whereIn('status', ['paid', 'refunded'])
-            ->sum('total');
+        $ordersQuery = $event->orders()
+            ->where('status', 'paid')
+            ->when($from, fn ($q) => $q->whereDate('paid_at', '>=', $from))
+            ->when($to, fn ($q) => $q->whereDate('paid_at', '<=', $to));
+
+        $gross = (clone $ordersQuery)->sum('total');
         $refunded = (float) $event->orders()
-            ->where('status', 'refunded')
-            ->sum('total');
+            ->when($from, fn ($q) => $q->whereDate('refunded_at', '>=', $from))
+            ->when($to, fn ($q) => $q->whereDate('refunded_at', '<=', $to))
+            ->sum('refunded_amount');
 
         $view = view('documents.statement', [
             'event' => $event,
@@ -98,11 +154,16 @@ class AccountingController extends Controller
                 'host_payable' => $this->ledger->balance('1100', $event->id, $event->currency),
             ],
             'commissionPercent' => (float) config('accounting.commission_percent'),
-            'payouts' => $event->payouts()->latest()->get(),
+            'payouts' => $event->payouts()
+                ->when($from, fn ($q) => $q->whereDate('created_at', '>=', $from))
+                ->when($to, fn ($q) => $q->whereDate('created_at', '<=', $to))
+                ->latest()->get(),
+            'from' => $from,
+            'to' => $to,
         ]);
 
         if ($request->query('format') === 'pdf') {
-            return \Barryvdh\DomPDF\Facade\Pdf::loadHTML($view->render())
+            return Pdf::loadHTML($view->render())
                 ->setPaper('a4')
                 ->download("statement-{$event->id}.pdf");
         }
@@ -138,6 +199,32 @@ class AccountingController extends Controller
         ]);
     }
 
+    /** Platform-wide trial balance grouped by currency — admin only. */
+    public function platformTrialBalanceByCurrency(Request $request): JsonResponse
+    {
+        $this->guardAdmin($request);
+
+        $eventId = $request->integer('event_id') ?: null;
+
+        return response()->json([
+            'data' => collect($this->accounting->trialBalanceByCurrency($eventId))
+                ->map(fn ($rows) => $rows->values()->all())
+                ->all(),
+        ]);
+    }
+
+    /** Platform trial balance as CSV download — admin only. */
+    public function platformTrialBalanceCsv(Request $request): StreamedResponse
+    {
+        $this->guardAdmin($request);
+
+        $csv = $this->accounting->trialBalanceCsv($request->integer('event_id') ?: null);
+
+        return Response::streamDownload(function () use ($csv) {
+            echo $csv;
+        }, 'trial-balance.csv', ['Content-Type' => 'text/csv']);
+    }
+
     /** Platform-wide income statement — admin only. */
     public function platformIncomeStatement(Request $request): JsonResponse
     {
@@ -148,6 +235,26 @@ class AccountingController extends Controller
         return response()->json(
             $this->accounting->incomeStatement($eventId, $request->query('currency'))
         );
+    }
+
+    /** Platform income statement grouped by currency — admin only. */
+    public function platformIncomeStatementByCurrency(Request $request): JsonResponse
+    {
+        $this->guardAdmin($request);
+
+        return response()->json([
+            'data' => $this->accounting->incomeStatementByCurrency(
+                $request->integer('event_id') ?: null
+            ),
+        ]);
+    }
+
+    /** Aged payables report — admin only. */
+    public function agedPayables(Request $request): JsonResponse
+    {
+        $this->guardAdmin($request);
+
+        return response()->json($this->accounting->agedPayables());
     }
 
     /** Admin posts a manual journal entry (adjustments, corrections). */
@@ -165,8 +272,24 @@ class AccountingController extends Controller
             $user,
             $data->entryDate,
             $data->currency,
+            LedgerService::TYPE_ADJUSTMENT,
         );
 
         return JournalEntryResource::make($entry)->response()->setStatusCode(201);
+    }
+
+    /** Admin reverses a posted entry via a mirror-image reversing entry. */
+    public function reverseJournalEntry(Request $request, int $journalEntry): JsonResponse
+    {
+        $user = $this->guardAdmin($request);
+        $entry = JournalEntry::findOrFail($journalEntry);
+
+        $reversal = $this->ledger->reverse(
+            $entry,
+            $user,
+            $request->validate(['reason' => ['nullable', 'string', 'max:255']])['reason'] ?? null,
+        );
+
+        return JournalEntryResource::make($reversal)->response()->setStatusCode(201);
     }
 }

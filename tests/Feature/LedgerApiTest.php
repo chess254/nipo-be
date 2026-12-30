@@ -65,9 +65,14 @@ class LedgerApiTest extends TestCase
         $totalDebit = $entry->lines->sum(fn ($l) => (float) $l->debit);
         $totalCredit = $entry->lines->sum(fn ($l) => (float) $l->credit);
         $this->assertEqualsWithDelta($totalDebit, $totalCredit, 0.001);
-        $this->assertEquals(24000.0, (float) $this->lineFor($entry, '1000')->debit);
+        // 24000 gross − 1.5% processor fee (360) = 23640 net collections
+        $this->assertEquals(23640.0, (float) $this->lineFor($entry, '1000')->debit);
+        $this->assertEquals(360.0, (float) $this->lineFor($entry, '5000')->debit);
         $this->assertEquals(22800.0, (float) $this->lineFor($entry, '1100')->credit);
-        $this->assertEquals(1200.0, (float) $this->lineFor($entry, '4000')->credit);
+        // Commission 1200 − 16% VAT (192) = 1008 net revenue
+        $this->assertEquals(1008.0, (float) $this->lineFor($entry, '4000')->credit);
+        $this->assertEquals(192.0, (float) $this->lineFor($entry, '2300')->credit);
+        $this->assertSame('sale', $entry->type);
     }
 
     public function test_failed_payment_posts_no_entry(): void
@@ -111,7 +116,9 @@ class LedgerApiTest extends TestCase
         $this->assertNotNull($refund);
         $this->assertEquals(24000.0, (float) $this->lineFor($refund, '1000')->credit);
         $this->assertEquals(22800.0, (float) $this->lineFor($refund, '1100')->debit);
-        $this->assertEquals(1200.0, (float) $this->lineFor($refund, '4000')->debit);
+        $this->assertEquals(1008.0, (float) $this->lineFor($refund, '4000')->debit);
+        $this->assertEquals(192.0, (float) $this->lineFor($refund, '2300')->debit);
+        $this->assertSame('refund', $refund->type);
     }
 
     public function test_expense_reduces_host_payable(): void
@@ -150,11 +157,16 @@ class LedgerApiTest extends TestCase
             ->assertCreated()
             ->assertJsonPath('data.status', 'pending');
         $payout = Payout::latest('id')->first();
+        $this->assertNotNull($payout->settle_after);
 
         // Host cannot pay out — admin only
         $this->postJson("/api/payouts/{$payout->id}/pay")->assertForbidden();
 
         Sanctum::actingAs($admin);
+        // Settlement hold period blocks early payout
+        $this->postJson("/api/payouts/{$payout->id}/pay")->assertUnprocessable();
+        $payout->update(['settle_after' => now()->subDay()]);
+
         $this->postJson("/api/payouts/{$payout->id}/pay")
             ->assertOk()
             ->assertJsonPath('data.status', 'paid');
@@ -177,9 +189,11 @@ class LedgerApiTest extends TestCase
             ->assertJsonStructure(['data', 'currency']);
 
         $pl = $this->getJson("/api/events/{$event->id}/reports/income-statement")->assertOk();
-        // Revenue = commission 1200; expenses 0 → net 1200
-        $this->assertEqualsWithDelta(1200.0, $pl->json('revenue_total'), 0.01);
-        $this->assertEqualsWithDelta(1200.0, $pl->json('net'), 0.01);
+        // Revenue = commission net of VAT (1200 − 192) = 1008;
+        // expenses = processor fee 360 → net 648
+        $this->assertEqualsWithDelta(1008.0, $pl->json('revenue_total'), 0.01);
+        $this->assertEqualsWithDelta(360.0, $pl->json('expense_total'), 0.01);
+        $this->assertEqualsWithDelta(648.0, $pl->json('net'), 0.01);
     }
 
     public function test_accounts_endpoints_require_host_or_admin(): void

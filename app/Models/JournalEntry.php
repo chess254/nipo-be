@@ -15,6 +15,7 @@ class JournalEntry extends Model
         'event_id',
         'entry_date',
         'memo',
+        'type',
         'reference_type',
         'reference_id',
         'posted_by',
@@ -27,6 +28,22 @@ class JournalEntry extends Model
             'entry_date' => 'date',
             'status' => JournalEntryStatus::class,
         ];
+    }
+
+    protected static function booted(): void
+    {
+        // Posted entries are immutable — corrections go through
+        // reversing entries. Only the status may change (posted → void).
+        static::updating(function (JournalEntry $entry) {
+            if ($entry->getOriginal('status') === JournalEntryStatus::Posted->value
+                && $entry->isDirty(array_diff($entry->getDirty(), ['status', 'updated_at']))) {
+                throw new \LogicException('Posted journal entries cannot be modified.');
+            }
+        });
+
+        static::deleting(function () {
+            throw new \LogicException('Journal entries cannot be deleted.');
+        });
     }
 
     public function event(): BelongsTo

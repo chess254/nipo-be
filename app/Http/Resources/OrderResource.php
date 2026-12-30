@@ -14,6 +14,8 @@ class OrderResource extends JsonResource
         return [
             'id' => $this->id,
             'order_code' => $this->order_code,
+            'invoice_number' => $this->invoice_number,
+            'refunded_amount' => (float) $this->refunded_amount,
             'status' => $this->status?->value,
             'quantity' => $this->quantity,
             'unit_price' => $this->unit_price,

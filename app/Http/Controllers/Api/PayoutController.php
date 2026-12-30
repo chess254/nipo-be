@@ -41,6 +41,7 @@ class PayoutController extends Controller
             $user,
             (float) $request->validated('amount'),
             $request->validated('note'),
+            $request->validated('destination'),
         );
 
         return PayoutResource::make($payout->load(['user:id,name', 'event:id,title']))

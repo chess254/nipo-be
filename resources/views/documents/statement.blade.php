@@ -36,6 +36,7 @@
     <div style="text-align:right" class="muted">
       Generated {{ now()->format('j M Y') }}<br>
       {{ $event->currency }}
+      @if($from || $to)<br>Period: {{ $from ?? 'start' }} → {{ $to ?? 'present' }}@endif
     </div>
   </div>
 
@@ -72,11 +73,12 @@
   <h2>Payouts</h2>
   @if(count($payouts))
   <table>
-    <tr><th>Date</th><th>Status</th><th class="num">Amount</th></tr>
+    <tr><th>Date</th><th>Status</th><th>Destination</th><th class="num">Amount</th></tr>
     @foreach($payouts as $p)
     <tr>
       <td>{{ $p->created_at?->format('j M Y') }}</td>
       <td>{{ ucfirst($p->status) }}</td>
+      <td class="muted">{{ $p->destination ?? '—' }}</td>
       <td class="num">{{ number_format((float) $p->amount, 2) }}</td>
     </tr>
     @endforeach
