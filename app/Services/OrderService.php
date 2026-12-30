@@ -22,6 +22,7 @@ class OrderService
     public function __construct(
         private readonly OrderRepository $orders,
         private readonly LedgerService $ledger,
+        private readonly CheckInService $checkIns,
     ) {}
 
     /**
@@ -79,6 +80,7 @@ class OrderService
                 $order->save();
                 $order->markAsPaid();
                 $this->ledger->recordSale($order->fresh('event'), $actor);
+                $this->checkIns->issueTickets($order);
             } else {
                 $order->markAsFailed();
             }
@@ -141,6 +143,11 @@ class OrderService
             $refund->update(['journal_entry_id' => $entry->id]);
 
             $order->applyRefund((float) $refund->amount);
+
+            // Fully refunded orders kill their tickets and wristbands.
+            if ($order->status === OrderStatus::Refunded) {
+                $this->checkIns->voidForOrder($order);
+            }
 
             return $order->fresh(['event', 'tier', 'session', 'refunds']);
         });

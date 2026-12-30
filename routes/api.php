@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\Api\AccountingController;
 use App\Http\Controllers\Api\AuthController;
+use App\Http\Controllers\Api\CheckInController;
 use App\Http\Controllers\Api\EventController;
 use App\Http\Controllers\Api\OrderController;
 use App\Http\Controllers\Api\PayoutController;
@@ -33,6 +34,17 @@ Route::prefix('events')->group(function () {
         Route::post('/expenses', [AccountingController::class, 'storeExpense'])->whereNumber('event');
         Route::get('/payouts', [PayoutController::class, 'index'])->whereNumber('event');
         Route::post('/payouts', [PayoutController::class, 'store'])->whereNumber('event');
+
+        // Gate check-in, wristbands & attendance — host owner or admin
+        Route::post('/checkin', [CheckInController::class, 'scanTicket'])->whereNumber('event');
+        Route::post('/checkin/band', [CheckInController::class, 'scanBand'])->whereNumber('event');
+        Route::post('/bands/generate', [CheckInController::class, 'generateBands'])->whereNumber('event');
+        Route::get('/bands', [CheckInController::class, 'bands'])->whereNumber('event');
+        Route::post('/bands/{band}/deactivate', [CheckInController::class, 'deactivateBand'])->whereNumber('event')->whereNumber('band');
+        Route::post('/tickets/band', [CheckInController::class, 'bindBand'])->whereNumber('event');
+        Route::get('/tickets/{order}/list', [CheckInController::class, 'orderTickets'])->whereNumber('event')->whereNumber('order');
+        Route::get('/attendance', [CheckInController::class, 'attendance'])->whereNumber('event');
+        Route::get('/checkins', [CheckInController::class, 'checkIns'])->whereNumber('event');
     });
 });
 

@@ -242,10 +242,58 @@ DR 5000 Processing Fees          150
 PDFs are generated with dompdf (`barryvdh/laravel-dompdf`). The QR on
 receipts encodes the invoice number for gate scanning.
 
+## 8b. Gate check-in & wristbands
+
+Every paid order issues **one `Ticket` row per unit** at payment
+confirmation (`CheckInService::issueTickets`), each with a unique
+`TKT-…` code. Attendees see one QR per person under "Show gate passes"
+on `/tickets`.
+
+**Gate flow** (host or admin only — `/my-events/{id}/gate` in the UI):
+
+1. First entry: scan the **ticket QR** → `POST /api/events/{id}/checkin`
+   `{ ticket_code, gate?, device? }` → `admitted` + attendee name/tier.
+2. Staff bind a wristband: `POST /api/events/{id}/tickets/band`
+   `{ ticket_code, band_code }` — band codes come from a pre-printed
+   pool (`POST /api/events/{id}/bands/generate { count, color? }`).
+3. Exit & re-entry: scan the **band** →
+   `POST /api/events/{id}/checkin/band { band_code }` → admitted.
+   No checkout scan needed — an active band *is* the proof of entry.
+
+**Rules enforced server-side:**
+
+- Only `paid` orders produce valid tickets; pending/failed/refunded
+  can't check in (`unpaid` / `void` rejections).
+- A rescan of the same ticket within **60s** is rejected as
+  `duplicate_scan` (gate bump/accidental double-tap); later scans are
+  admitted and counted as **re-entries**.
+- Bands: `unassigned` pool codes can't admit anyone; `active` bands
+  admit via their bound ticket; `deactivated`/`void` reject with
+  `band_inactive`. One band binds to exactly one ticket — it can't be
+  rebound.
+- Full refunds void the order's tickets **and** deactivate their bands
+  (`CheckInService::voidForOrder`).
+- Every scan — admitted *and* rejected — is logged in `check_ins` with
+  `scanned_by`, `device`, `gate`, `result`, `reject_reason`.
+
+**Reports:**
+
+- `GET /api/events/{id}/attendance` — tickets issued/valid/void,
+  unique attendees, total/admitted/rejected scans, re-entries,
+  per-session breakdown.
+- `GET /api/events/{id}/checkins` — live feed of recent scans.
+- `GET /api/events/{id}/bands?status=` — band pool status.
+- `POST /api/events/{id}/bands/{band}/deactivate` — kill a lost band.
+
+Design note: there is deliberately **no checkout/exit scan** — without
+an exit signal the system can't distinguish "inside" from "left and
+returned". Re-entry is allowed by design; fraud patterns (same ticket
+two gates seconds apart) are visible in `check_ins` for review.
+
 ## 9. Testing
 
 ```bash
-php artisan test          # PHPUnit feature suite (~75 tests)
+php artisan test          # PHPUnit feature suite (~91 tests)
 vendor/bin/pint           # Laravel Pint formatting
 ```
 
