@@ -37,11 +37,15 @@ use App\Models\Account;
  *   2300  VAT Payable                ~KES 80 of tax on your commission
  *         that you must remit to KRA. A liability, not profit.
  *
- *   1200  Customer Funds Held        RESERVED — not currently used.
- *         Would track "collected but not yet withdrawn to bank" if we
- *         add async bank settlement. Keep for that future feature.
+ *   1200  Payouts in Transit          Approved host payouts not yet
+ *         confirmed settled out of mobile money. Dr on approval,
+ *         Cr on settlement confirmation.
  *
  *   2000  Platform Equity            Owner's stake / retained earnings.
+ *
+ *   2400  Unearned Commission        Commission billed but not yet
+ *         earned — used when revenue_recognition = accrual. Moves to
+ *         4000 once the event's last session has ended.
  *
  *   4100  Service Fee Revenue        Future: non-ticket fees (e.g.
  *         featured listing, premium tools).
@@ -67,12 +71,14 @@ class ChartOfAccounts
                 'description' => 'Gross ticket revenue collected via M-Pesa / Airtel Money.'],
             ['code' => '1100', 'name' => 'Host Settlements Payable', 'type' => 'liability',
                 'description' => 'Net amounts owed to event hosts after commission.'],
-            ['code' => '1200', 'name' => 'Customer Funds Held', 'type' => 'liability',
-                'description' => 'Paid orders not yet settled to hosts (clearing).'],
+            ['code' => '1200', 'name' => 'Payouts in Transit', 'type' => 'liability',
+                'description' => 'Approved host payouts not yet confirmed settled out of mobile money.'],
             ['code' => '2000', 'name' => 'Platform Equity', 'type' => 'equity',
                 'description' => 'Owner equity / retained earnings.'],
             ['code' => '2300', 'name' => 'VAT Payable', 'type' => 'liability',
                 'description' => 'VAT collected on platform commission, remitted to KRA.'],
+            ['code' => '2400', 'name' => 'Unearned Commission', 'type' => 'liability',
+                'description' => 'Commission deferred until the event occurs (accrual revenue recognition).'],
             ['code' => '4000', 'name' => 'Commission Revenue', 'type' => 'revenue',
                 'description' => 'Platform commission earned on ticket sales (ex-VAT).'],
             ['code' => '4100', 'name' => 'Service Fee Revenue', 'type' => 'revenue',

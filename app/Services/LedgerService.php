@@ -16,6 +16,7 @@ use App\Support\LedgerLine;
 use App\Support\Settings;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\QueryException;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -41,6 +42,10 @@ class LedgerService
     public const TYPE_ADJUSTMENT = 'adjustment';
 
     public const TYPE_REVERSAL = 'reversal';
+
+    public const TYPE_PAYOUT_SETTLEMENT = 'payout_settlement';
+
+    public const TYPE_REVENUE_RECOGNITION = 'revenue_recognition';
 
     /**
      * Posts a balanced journal entry.
@@ -147,8 +152,15 @@ class LedgerService
     public function saleSplit(float $gross): array
     {
         $commission = round($gross * (float) Settings::get('accounting.commission_percent') / 100, 2);
-        $vat = round($commission * (float) Settings::get('accounting.vat_percent') / 100, 2);
+        $vatRate = (float) Settings::get('accounting.vat_percent');
         $fee = round($gross * (float) Settings::get('accounting.processor_fee_percent') / 100, 2);
+
+        // vat_inclusive: the commission figure already contains VAT, so
+        // back the tax out (vat = gross × rate/(100+rate)). Exclusive
+        // (default): VAT is added on top of the net commission.
+        $vat = Settings::get('accounting.vat_inclusive') === 'inclusive'
+            ? round($commission * $vatRate / (100 + $vatRate), 2)
+            : round($commission * $vatRate / 100, 2);
 
         return [
             'collections' => round($gross - $fee, 2), // net actually received
@@ -178,7 +190,12 @@ class LedgerService
         }
         $lines[] = LedgerLine::credit('1100', $s['payable'], "Host payable {$order->order_code}");
         if ($s['commission'] > 0) {
-            $lines[] = LedgerLine::credit('4000', $s['commission'], "Commission {$order->order_code}");
+            // Accrual mode defers commission into 2400 until the event
+            // occurs; cash mode recognises it immediately in 4000.
+            $commissionAccount = Settings::get('accounting.revenue_recognition') === 'accrual'
+                ? '2400'
+                : '4000';
+            $lines[] = LedgerLine::credit($commissionAccount, $s['commission'], "Commission {$order->order_code}");
         }
         if ($s['vat'] > 0) {
             $lines[] = LedgerLine::credit('2300', $s['vat'], "VAT {$order->order_code}");
@@ -216,6 +233,10 @@ class LedgerService
         // Collections leg takes the residual so the entry always balances.
         $collectionsPart = round($payablePart + $commissionPart + $vatPart, 2);
 
+        // Reverse commission out of whichever account the original sale
+        // credited — 2400 while deferred (accrual), 4000 once earned.
+        $commissionAccount = $this->commissionAccountFor($order);
+
         $kind = $refund->kind === Refund::KIND_CHARGEBACK ? 'Chargeback' : 'Refund';
         $type = $refund->kind === Refund::KIND_CHARGEBACK
             ? self::TYPE_CHARGEBACK
@@ -225,7 +246,7 @@ class LedgerService
             LedgerLine::debit('1100', $payablePart, "Reverse host payable {$order->order_code}"),
         ];
         if ($commissionPart > 0) {
-            $lines[] = LedgerLine::debit('4000', $commissionPart, "Commission reversal {$order->order_code}");
+            $lines[] = LedgerLine::debit($commissionAccount, $commissionPart, "Commission reversal {$order->order_code}");
         }
         if ($vatPart > 0) {
             $lines[] = LedgerLine::debit('2300', $vatPart, "VAT reversal {$order->order_code}");
@@ -246,7 +267,8 @@ class LedgerService
     }
 
     /**
-     * Settles host payable out of the collections account.
+     * Approves a payout: DR Host Payable / CR Payouts in Transit (1200).
+     * Money is not out of collections until settlement is confirmed.
      */
     public function recordPayout(Payout $payout, ?User $actor = null): JournalEntry
     {
@@ -255,15 +277,77 @@ class LedgerService
         return $this->post(
             [
                 LedgerLine::debit('1100', (float) $payout->amount, "Payout #{$payout->id}"),
-                LedgerLine::credit('1000', (float) $payout->amount, "Paid out #{$payout->id}"),
+                LedgerLine::credit('1200', (float) $payout->amount, "Payout in transit #{$payout->id}"),
             ],
-            "Host payout #{$payout->id} — {$payout->event?->title}",
+            "Host payout approved #{$payout->id} — {$payout->event?->title}",
             $payout->event,
             $payout,
             $actor,
             $payout->paid_at?->toDateString(),
             $payout->currency,
             self::TYPE_PAYOUT,
+        );
+    }
+
+    /**
+     * Confirms the payout actually left mobile money:
+     * DR Payouts in Transit / CR Collections.
+     */
+    public function recordPayoutSettlement(Payout $payout, ?User $actor = null): JournalEntry
+    {
+        $payout->loadMissing('event');
+
+        return $this->post(
+            [
+                LedgerLine::debit('1200', (float) $payout->amount, "Payout settled #{$payout->id}"),
+                LedgerLine::credit('1000', (float) $payout->amount, "Paid out #{$payout->id}"),
+            ],
+            "Host payout settled #{$payout->id} — {$payout->event?->title}",
+            $payout->event,
+            $payout,
+            $actor,
+            now()->toDateString(),
+            $payout->currency,
+            self::TYPE_PAYOUT_SETTLEMENT,
+        );
+    }
+
+    /**
+     * Moves deferred commission (2400) into earned revenue (4000) for
+     * an event — run after the event's last session has ended. Safe to
+     * call repeatedly: it recognises whatever deferred balance remains.
+     */
+    public function recognizeRevenue(Event $event, ?User $actor = null): ?JournalEntry
+    {
+        $deferred = $this->balance('2400', $event->id, $event->currency);
+
+        if ($deferred <= 0.005) {
+            return null;
+        }
+
+        $amount = round($deferred, 2);
+
+        // Recognition is earned on the event's last day, not before.
+        $lastSession = $event->sessions()->max('ends_at')
+            ?? $event->sessions()->max('starts_at')
+            ?? $event->starts_at;
+        $entryDate = $lastSession ? Carbon::parse($lastSession)->toDateString() : now()->toDateString();
+        if ($entryDate > now()->toDateString()) {
+            $entryDate = now()->toDateString();
+        }
+
+        return $this->post(
+            [
+                LedgerLine::debit('2400', $amount, "Commission earned — {$event->title}"),
+                LedgerLine::credit('4000', $amount, "Commission earned — {$event->title}"),
+            ],
+            "Revenue recognition — {$event->title}",
+            $event,
+            null,
+            $actor,
+            $entryDate,
+            $event->currency,
+            self::TYPE_REVENUE_RECOGNITION,
         );
     }
 
@@ -353,6 +437,31 @@ class LedgerService
         return $account->type->isDebitNormal()
             ? (float) $debits - (float) $credits
             : (float) $credits - (float) $debits;
+    }
+
+    /**
+     * Which account holds this order's commission — inspect the original
+     * sale entry (2400 deferred vs 4000 earned). Falls back to the
+     * current revenue-recognition setting when no sale entry exists.
+     */
+    private function commissionAccountFor(Order $order): string
+    {
+        $saleEntry = JournalEntry::query()
+            ->where('type', self::TYPE_SALE)
+            ->where('reference_type', $order->getMorphClass())
+            ->where('reference_id', $order->getKey())
+            ->with('lines.account')
+            ->first();
+
+        if ($saleEntry) {
+            foreach ($saleEntry->lines as $line) {
+                if (in_array($line->account->code, ['4000', '2400'], true) && (float) $line->credit > 0) {
+                    return $line->account->code;
+                }
+            }
+        }
+
+        return Settings::get('accounting.revenue_recognition') === 'accrual' ? '2400' : '4000';
     }
 
     /** Rejects postings into a closed accounting period. */

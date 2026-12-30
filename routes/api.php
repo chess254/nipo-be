@@ -51,6 +51,7 @@ Route::prefix('events')->group(function () {
 Route::prefix('payouts')->middleware('auth:sanctum')->group(function () {
     Route::get('/', [PayoutController::class, 'adminIndex']);
     Route::post('/{payout}/pay', [PayoutController::class, 'pay'])->whereNumber('payout');
+    Route::post('/{payout}/settle', [PayoutController::class, 'settle'])->whereNumber('payout');
     Route::post('/{payout}/reject', [PayoutController::class, 'reject'])->whereNumber('payout');
 });
 

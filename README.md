@@ -164,7 +164,8 @@ payouts never auto-settle.
 | Command | Cadence | What it does |
 |---------|---------|--------------|
 | `orders:expire-pending` | every 15 min | Fails pending orders older than the 15-min reserve TTL, freeing ticket inventory |
-| `payouts:settle-due` | daily | Auto-creates + pays host payouts for events past the settlement hold period |
+| `payouts:settle-due` | daily | Auto-creates + pays + settles host payouts for events past the hold period |
+| `accounting:recognize-revenue` | daily | Moves deferred commission (2400 → 4000) for ended events (accrual mode) |
 
 Verify with `php artisan schedule:list`.
 
@@ -229,6 +230,33 @@ DR 5000 Processing Fees          150
   every journal line carries `event_id` (+ `session_id` for day-scoped
   reporting). Reports always group by currency; mixed currencies are
   never summed.
+
+### Revenue recognition & VAT treatment (admin settings)
+
+- **`accounting.revenue_recognition`** — `cash` (default): commission
+  posts straight to `4000 Commission Revenue` at sale. `accrual`:
+  commission sits in `2400 Unearned Commission` until the event ends,
+  then `accounting:recognize-revenue` (scheduled daily) moves it to
+  `4000` — proper accrual accounting. Refunds always reverse whichever
+  account the original sale credited.
+- **`accounting.vat_inclusive`** — `exclusive` (default): VAT is added
+  on top of commission (`vat = commission × rate`). `inclusive`: the
+  commission figure already contains VAT — it is backed out instead
+  (`vat = commission × rate/(100+rate)`).
+
+### Payout float (account 1200)
+
+Payouts are two-step so "approved" and "money actually left" are
+distinct ledger facts:
+
+```
+admin approves:   DR 1100 Host Payable   CR 1200 Payouts in Transit
+admin settles:    DR 1200 Payouts in Transit   CR 1000 Collections
+```
+
+`POST /api/payouts/{id}/pay` → `processing` (in transit);
+`POST /api/payouts/{id}/settle` → `paid`. `payouts:settle-due`
+auto-settles eligible balances through both steps.
 
 ## 8. Documents
 

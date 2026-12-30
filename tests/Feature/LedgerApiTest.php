@@ -169,11 +169,20 @@ class LedgerApiTest extends TestCase
 
         $this->postJson("/api/payouts/{$payout->id}/pay")
             ->assertOk()
-            ->assertJsonPath('data.status', 'paid');
+            ->assertJsonPath('data.status', 'processing');
 
+        // Payable is already reduced; funds sit in transit (1200).
         $ledger = app(LedgerService::class);
         $this->assertEqualsWithDelta(12800.0, $ledger->balance('1100', $event->id, 'KES'), 0.01);
+        $this->assertEqualsWithDelta(10000.0, $ledger->balance('1200', $event->id, 'KES'), 0.01);
         $this->assertNotNull($payout->fresh()->journal_entry_id);
+
+        // Settlement clears transit into collections and marks paid.
+        $this->postJson("/api/payouts/{$payout->id}/settle")
+            ->assertOk()
+            ->assertJsonPath('data.status', 'paid');
+        $this->assertEqualsWithDelta(0.0, $ledger->balance('1200', $event->id, 'KES'), 0.01);
+        $this->assertNotNull($payout->fresh()->paid_at);
     }
 
     public function test_trial_balance_and_income_statement(): void

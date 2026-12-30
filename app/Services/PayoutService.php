@@ -61,7 +61,11 @@ class PayoutService
         ]);
     }
 
-    /** Admin marks a pending payout as paid and posts the ledger entry. */
+    /**
+     * Admin approves a pending payout — moves the amount into
+     * "Payouts in Transit" (1200). Funds are not out of collections
+     * until settle() confirms the disbursement.
+     */
     public function pay(Payout $payout, ?User $admin = null): Payout
     {
         if ($payout->status !== 'pending') {
@@ -75,11 +79,36 @@ class PayoutService
         }
 
         return DB::transaction(function () use ($payout, $admin) {
-            $payout->update(['status' => 'paid', 'paid_at' => now()]);
+            $payout->update(['status' => 'processing']);
             $entry = $this->ledger->recordPayout($payout->fresh('event'), $admin);
             $payout->update(['journal_entry_id' => $entry->id]);
 
             $fresh = $payout->fresh(['event', 'user', 'journalEntry']);
+
+            if ($fresh->user?->email) {
+                Mail::to($fresh->user->email)
+                    ->send(new PayoutStatus($fresh));
+            }
+
+            return $fresh;
+        });
+    }
+
+    /**
+     * Confirms an approved payout actually left mobile money —
+     * clears Payouts in Transit into Collections and marks it paid.
+     */
+    public function settle(Payout $payout, ?User $admin = null): Payout
+    {
+        if ($payout->status !== 'processing') {
+            throw ApiException::unprocessable("Payout #{$payout->id} is {$payout->status} — only processing payouts can settle.");
+        }
+
+        return DB::transaction(function () use ($payout, $admin) {
+            $payout->update(['status' => 'paid', 'paid_at' => now()]);
+            $this->ledger->recordPayoutSettlement($payout->fresh('event'), $admin);
+
+            $fresh = $payout->fresh(['event', 'user']);
 
             if ($fresh->user?->email) {
                 Mail::to($fresh->user->email)
@@ -153,6 +182,8 @@ class PayoutService
                     ]);
 
                     $this->pay($payout);
+                    // Auto-settlement completes the disbursement too.
+                    $this->settle($payout->fresh());
                     $settled++;
                 }
             });

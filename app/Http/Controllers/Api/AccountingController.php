@@ -17,6 +17,7 @@ use Barryvdh\DomPDF\Facade\Pdf;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Response;
+use Illuminate\Validation\Rule;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class AccountingController extends Controller
@@ -299,6 +300,18 @@ class AccountingController extends Controller
             'description' => 'VAT rate applied to commission revenue (Kenya 16%). Posted to account 2300 VAT Payable. Set 0 to disable.',
             'type' => 'number', 'min' => 0, 'max' => 100,
         ],
+        'accounting.vat_inclusive' => [
+            'label' => 'VAT treatment',
+            'param' => 'vat_inclusive',
+            'description' => 'exclusive: VAT is added on top of commission. inclusive: the commission figure already contains VAT — it is backed out instead. Applies to new sales only.',
+            'type' => 'select', 'options' => ['exclusive', 'inclusive'],
+        ],
+        'accounting.revenue_recognition' => [
+            'label' => 'Revenue recognition',
+            'param' => 'revenue_recognition',
+            'description' => 'cash: commission is earned at sale. accrual: commission sits in account 2400 Unearned Commission until the event ends, then moves to revenue via accounting:recognize-revenue.',
+            'type' => 'select', 'options' => ['cash', 'accrual'],
+        ],
         'accounting.payout_hold_days' => [
             'label' => 'Payout hold days',
             'param' => 'payout_hold_days',
@@ -358,8 +371,9 @@ class AccountingController extends Controller
 
         $rules = collect(self::SETTING_DEFS)->mapWithKeys(fn ($def) => [
             $def['param'] => [
-                $def['type'] === 'number' ? 'numeric' : ($def['type'] === 'integer' ? 'integer' : ($def['type'] === 'date' ? 'date' : 'string')),
+                $def['type'] === 'select' ? 'string' : ($def['type'] === 'number' ? 'numeric' : ($def['type'] === 'integer' ? 'integer' : ($def['type'] === 'date' ? 'date' : 'string'))),
                 'nullable',
+                ...(($def['options'] ?? null) ? [Rule::in($def['options'])] : []),
                 ...(($def['min'] ?? null) !== null ? ['min:'.$def['min']] : []),
                 ...(($def['max'] ?? null) !== null ? ['max:'.$def['max']] : []),
             ],

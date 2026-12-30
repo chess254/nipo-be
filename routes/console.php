@@ -10,3 +10,4 @@ Artisan::command('inspire', function () {
 
 Schedule::command('orders:expire-pending')->everyFifteenMinutes();
 Schedule::command('payouts:settle-due')->daily();
+Schedule::command('accounting:recognize-revenue')->daily();
